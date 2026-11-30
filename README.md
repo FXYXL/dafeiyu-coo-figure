@@ -3,6 +3,8 @@
 > 标准版 **1.14.52** ｜ 高清版 **HD 1.6.21**（[`hd` 分支](https://github.com/FXYXL/dafeiyu-coo-figure/tree/hd)）
 > 更新记录：[Releases](https://github.com/FXYXL/dafeiyu-coo-figure/releases)
 
+> 源码修正（2026-11-30，未另发包）：半睁眼 `eye-half` 及其别名不再附带哈欠音效，保留原有眼神；版本号不变，现有Release ZIP仍是11月27日发布内容。
+
 > 本版更新：听歌采集遇到设备变化、意外停止或“设备有声但采集卡住”时自动重连；正常暂停不会因零音量反复重启，并修正无新音频时残留的旧频谱。已通过测试台与 Coo 0.2.25 本机验收。继续使用随包 kit、39项宿主接入和更新兼容保护。**请同时更新已安装的标准/HD 包，完全退出 Coo 并等更新结束后，运行本版补丁，再自行启动。**
 
 把「DeepSeek 免费公皮」（原本是 VTube Studio 生态的 Live2D 模型）改造成
