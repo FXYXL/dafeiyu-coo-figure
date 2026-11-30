@@ -457,7 +457,7 @@ export function createPet(els, opts) {
       // doWord 作用域没有，之前用 play 直接 ReferenceError 被上层吞掉（静默无声的根因）。
       const face = KIT_EXPRESSIONS.includes(orig) ? orig : custom?.emotionFace?.(w);
       if (face) {
-        const tone = FACE_TONES[face];
+        const tone = custom?.wordSound?.(w, FACE_TONES[face]) ?? FACE_TONES[face];
         if (tone) sfx?.play?.(tone, 'face');   // doWord 实际在 createPet 内（createBody 只是包装），sfx 可见、host 不可见——用 host 会 ReferenceError 崩形象
         if (face === 'love') custom?.kitHearts?.();
         pet.sqv += face === 'surprised' ? -2.2 : .8;

@@ -7,9 +7,9 @@
   "cooVersion": "0.2.24",
   "sourcePackageVersion": "0.2.0",
   "modified": true,
-  "modifications": "Existing DaFeiYu kit patches (47 entries); accepted on 2026-11-26. Runtime algorithms unchanged from the accepted installation.",
+  "modifications": "Existing DaFeiYu kit patches (47 entries), accepted on 2026-11-26; 2026-11-30 adds an optional per-word sound override so eye-half keeps its visual emotion without the yawn sound. Pending manual acceptance.",
   "files": {
-    "kit/body.js": "570d6b505681d2a667bd2bd286449cb51b7c2e7f82bca2e05ac8a26f72e7bf46",
+    "kit/body.js": "5c93c11332505952c54ac8be8cb2fe880bb7d86c247686b79d4bc85754aa7ffb",
     "kit/rig.js": "9751ad311707423a0899c4f45a412d1496173fda7c0a1c694546125c4f6ad00b"
   },
   "upstreamBodyHash": "ede3feed0b43474fb833ba2a4a56b6c0fde255bcca54a09c350d235f8749df5a"

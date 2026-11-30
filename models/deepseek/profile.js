@@ -83,7 +83,7 @@ export default {
     { word: 'happy', kind: 'face', w: 2, life: 5 },       // kit 六张脸收编
     { word: 'wink-slow', kind: 'face', w: 2 },   // 2026-11-22：原来是 'wink'，形象包和 kit 都没有这个词 → 抽到等于空转                 // kit 原生脸（词表没有 wink 词，走 kit setExpr）
     { word: 'heart-eyes', kind: 'face', w: 2, life: 5 },  // love → 有爱心粒子 + love 音效
-    { word: 'eye-half', kind: 'face', w: 2, life: 5 },    // sleepy → yawn 音效
+    { word: 'eye-half', kind: 'face', w: 2, life: 5 },    // 保留困倦眼神，半睁眼本身不发哈欠声
     { word: 'surprised', kind: 'face', w: 2 },            // surprised 音效
     { word: 'blush', kind: 'face', w: 2, life: 5 },       // shy → shy 音效
     { word: 'pout', kind: 'face', w: 2, life: 5 },
@@ -1384,6 +1384,9 @@ export default {
     sad: 'tears', cry: 'tears',
     worried: 'sweat',
   },
+
+  // 半睁眼是细节姿态；不随 sleepy 的情绪映射附带哈欠声。
+  wordSounds: { 'eye-half': false },
 
   // 情绪弧度映射（2026-11-19）：词 id → expression 弧度表的名字。
   // expression 表（单数）是按 face 驱动的眉眼嘴"脸型弧度"配方（第三套系统的活着的部分）——

@@ -4347,6 +4347,10 @@ export async function createLive2DBody(base, opts, entry, kit) {
     emotionFace(w) {
       return (profile.emotionArc ?? {})[w] ?? (profile.expression?.[w] ? w : null);
     },
+    // Sound overrides use the resolved word ID, independently of its visual emotion arc.
+    wordSound(w, fallback) {
+      return profile.wordSounds?.[w] ?? fallback;
+    },
     // kit 的 doWord 会先问这里：返回 true 表示这个词形象自己处理（通道叠加），
     // 不走 kit 的单槽 pulse。白名单外的词返回 false，保持旧行为。
     allowWord: allowWord,
