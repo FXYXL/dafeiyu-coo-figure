@@ -217,6 +217,8 @@ export default {
     '竖食指': 'finger-point',
     '抚胸': 'chest-hand',
     '狗尾草': 'grass-hand',
+    '叼草': 'grass-mouth', '叼狗尾草': 'grass-mouth',
+    '直接叼草': 'grass-mouth-hold', '收起草': 'grass-mouth-off',
     '加载中': 'loading-face',
     '转圈圈': 'loading-face',
     '甩草': 'swing',
@@ -545,6 +547,10 @@ export default {
         { id: 'Param61', t: 0, v: 0 }, { id: 'Param61', t: 0.82, v: 0.062 }, { id: 'Param61', t: 1.05, v: 0.001 },
       ] },
     params: [{ id: 'Movement1', to: 0 }, { id: 'Movement3', to: 0 }] },
+    // Mouth prop actions share the normal word/layers lifecycle; delivery is handled by the backend.
+    'grass-mouth': { state: true, dur: .35, params: [{ id: 'GrassMouth', to: 1 }] },
+    'grass-mouth-hold': { state: true, dur: .35, params: [{ id: 'GrassMouth', to: 1 }] },
+    'grass-mouth-off': { dur: .3, params: [{ id: 'GrassMouth', to: 0 }] },
     'grass-hand': { hand: true, state: true, dur: 4, keys: [
       // motions/grassIn.js（1.23s）：Param41 -0.766→-0.732 回弹、Param42 -0.586→0.266→0 大幅回弹（手腕甩一下）
       { id: 'Movement1', t: 0, v: 0 }, { id: 'Movement1', t: 0.27, v: 0 }, { id: 'Movement1', t: 0.28, v: 1 },

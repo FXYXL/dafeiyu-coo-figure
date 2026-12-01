@@ -2,7 +2,7 @@
   "manifest": 2,
   "api": 2,
   "id": "deepseek-shenggong-hd",
-  "version": "1.6.21",
+  "version": "1.6.22",
   "name": {
     "zh": "大肥鱼 HD",
     "en": "DaFeiYu HD"
@@ -915,6 +915,43 @@
         "en": "手里拿着一根狗尾巴草"
       },
       "seconds": 5.4,
+      "handish": true
+    },
+    {
+      "id": "grass-mouth",
+      "kind": "motion",
+      "names": {
+        "zh": [
+          "叼草"
+        ],
+        "en": [
+          "hold-foxtail-in-mouth"
+        ]
+      },
+      "about": {
+        "zh": "悠闲、得意或调皮时，举狗尾草、前倾，用低肘姿态递到嘴角咬住，再收手回正并歪嘴笑。手里已有狗尾草时直接续接；用收起草结束。",
+        "en": "Raise a foxtail, lean in and deliver it to the mouth with a low elbow, then lower the hand and smirk. Continues from an already-held foxtail; use grass-mouth-off to end."
+      },
+      "seconds": 3.75,
+      "lasting": true,
+      "handish": true
+    },
+    {
+      "id": "grass-mouth-off",
+      "kind": "motion",
+      "names": {
+        "zh": [
+          "收起草"
+        ],
+        "en": [
+          "put-away-mouth-foxtail"
+        ]
+      },
+      "about": {
+        "zh": "收起嘴边的狗尾草，或取消正在进行的递草动作；同时放松这次叼草带出的歪嘴笑。",
+        "en": "Put away the mouth-held foxtail or cancel its delivery, releasing the smirk belonging to this action."
+      },
+      "seconds": 0.7,
       "handish": true
     },
     {
