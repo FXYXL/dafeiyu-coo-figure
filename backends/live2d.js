@@ -27,6 +27,8 @@ import {
   CubismEyeBlink,
 } from '../sdk/framework.js';
 import { SHADERS } from '../sdk/shaders.js';
+import { createGrassMouthController } from './grass-mouth.js';
+// grass-mouth-integration-v1: accepted low-elbow handoff, mouth-held prop, smirk and local arm depth.
 import { musicTransform } from './music/transform.js';
 import { MusicAnalysis } from './music/analysis.js';
 import { MusicFaceClock, MUSIC_FACES } from './music/face.js';
@@ -1027,6 +1029,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
   const MOOD_ARGS = { FaceAngleX: 'AngleX', FaceAngleY: 'AngleY', FaceAngleZ: 'AngleZ', LeanInput: 'LeanInput' };
   /** 模型没有、但 figure 会转给 kit 的整图参数（ViewSquash 压扁 / ViewRoll 滚转 / ViewX、Y 位移） */
   const VIRTUAL_KEYS = new Set(['ViewSquash', 'ViewRoll', 'ViewX', 'ViewY']);
+  VIRTUAL_KEYS.add('GrassMouth'); VIRTUAL_KEYS.add('GrassTransfer');
   /** 他们的 springK/springC：摸 150/14、松手 200/28（临界阻尼快速回正）、融化 90/9、平时 130/13 */
   function ruaKc() {
     if (clipActive('melt')) return [90, 9];
@@ -2215,6 +2218,12 @@ export async function createLive2DBody(base, opts, entry, kit) {
   }
   function actWord(w, fromFace, o) {
     if (!allowWord(w,o)) return true;
+    if(w==='grass-mouth'||w==='grass-mouth-hold'){startGrassMouth(o,w==='grass-mouth-hold');return true;}
+    if(w==='grass-mouth-off'){stopGrassTransfer(true);dropSrc('grass-mouth-smirk');}
+    if(['grass-hand','swing','grass-play','finger-point','chest-hand','put-hand-down'].includes(w)){
+      stopGrassTransfer(false);
+      if(['grass-hand','swing','grass-play'].includes(w)){dropParam('GrassMouth');dropSrc('grass-mouth-smirk');}
+    }
     if (w === 'skit') return startSkit();
     // S4：情绪词走整段 clip（贴图 + 常量 + 关键帧 + 时长一起演），不再只是换一张贴图。
     // 工具动作（走/跳/坐/点头…）没有 EMO_CLIPS 条目，照旧走通道。
@@ -3848,6 +3857,50 @@ export async function createLive2DBody(base, opts, entry, kit) {
     if (typeof model._modelMatrix.setX === 'function') model._modelMatrix.setX(ox);
   }
 
+  const grassMouthPrototype=createGrassMouthController(model._model);
+  globalThis.__grassMouthPrototype=grassMouthPrototype;
+  const GRASS_TRANSFER_SRC='grass-mouth-transfer';
+  function stopGrassTransfer(lowerHand){
+    const transfer=layers.find(c=>c.id==='GrassTransfer'&&c.src===GRASS_TRANSFER_SRC),active=!!transfer,read=grassMouthPrototype.read;
+    const unbitten=transfer&&clockT-transfer.t0<transfer.plan.bite;
+    const current=Object.fromEntries(['Param36','Param39','Param41','Param42','Param43','Movement1'].map(id=>[id,read(id)]));
+    dropSrc(GRASS_TRANSFER_SRC);grassMouthPrototype.reset();
+    if(unbitten){dropParam('GrassMouth');dropSrc('grass-mouth-smirk');}
+    if(active&&lowerHand)for(const [id,value]of Object.entries(current))addLayer({id,kind:'keys',hand:true,src:'grass-mouth-lower',dur:.7,frames:id==='Movement1'?[[0,value],[.48,value],[.5,0],[.7,0]]:[[0,value],[.7,0]]});
+  }
+  function startGrassMouth(o,immediate){
+    const read=grassMouthPrototype.read,handIds=['Movement1','Movement2','Movement3','Param36','Param39','Param41','Param42','Param43','Param56'];
+    const current=Object.fromEntries(handIds.map(id=>[id,read(id)])),fromHand=current.Movement1>.8;
+    stopGrassTransfer(false);dropSrc('grass-mouth-lower');dropSrc('grass-mouth-smirk');
+    for(let n=layers.length-1;n>=0;n--){const c=layers[n];if(!c.clip&&(c.hand||paramActs[c.src]?.hand))layers.splice(n,1);}
+    setLayer('GrassMouth',{from:0,to:1,in:.15,dur:.35,keep:true,src:'grass-mouth',bornS:sentenceCount,bornT:clockT,life:o?.life??120});
+    const raise=fromHand ? .12 : 1.23,bite=raise+1.02,total=bite+1.5;
+    if(!immediate){
+      grassMouthPrototype.config.side=1;
+      const plan={raise,bite,total,fromHand};
+      addLayer({id:'GrassTransfer',kind:'keys',src:GRASS_TRANSFER_SRC,dur:total,frames:[[0,1],[total,1]],plan});
+      const up={Movement1:1,Movement2:0,Movement3:0,Param36:.04,Param39:.2,Param41:-.732,Param42:0,Param43:0,Param56:1};
+      // Keep the elbow beside the torso; bring the forearm up from below the chin.
+      const near={...up,Param36:-1,Param39:1,Param41:-.75,Param42:.5},nativeRaise=paramActs['grass-hand'].raiseKeys??[];
+      for(const id of handIds){
+        let frames=fromHand?[[0,current[id]],[raise,current[id]]]:nativeRaise.filter(f=>f.id===id).map(f=>[f.t,f.v]);
+        if(!frames.length)frames=[[0,current[id]],[raise,up[id]]];
+        else if(!fromHand)frames[0]=[0,current[id]];
+        if(frames.at(-1)[0]<raise)frames.push([raise,up[id]]);
+        if(id==='Movement1')frames.push([total-.24,1],[total-.22,0],[total,0]);
+        else if(id==='Movement2'||id==='Movement3')frames.push([raise+.12,0],[total,0]);
+        else if(id==='Param56')frames.push([total,1]);
+        else frames.push([bite-.2,near[id]],[bite+.18,near[id]],[bite+.8,up[id]],[total,0]);
+        addLayer({id,kind:'keys',hand:true,src:GRASS_TRANSFER_SRC,dur:total,frames});
+      }
+      for(const [id,peak]of [['LeanInput',-22],['AngleY',-7],['AngleX',4],['ViewSquash',.045]])addLayer({id,kind:'keys',src:GRASS_TRANSFER_SRC,dur:total,frames:[[0,0],[Math.max(0,raise-.15),0],[bite-.22,peak],[bite+.2,peak],[total-.12,0],[total,0]]});
+      performingUntil=Math.max(performingUntil,clockT+total+.15);
+    }else{
+      for(const id of handIds)addLayer({id,kind:'keys',hand:true,src:'grass-mouth-lower',dur:.7,frames:id==='Movement1'?[[0,current[id]],[.45,current[id]],[.47,0],[.7,0]]:[[0,current[id]],[.7,id==='Param56'?1:0]]});
+    }
+    for(const p of paramActs.smirk.params)setLayer(p.id,{from:read(p.id),to:p.to,in:.45,dur:1,keep:true,t0:clockT+(immediate?0:bite),src:'grass-mouth-smirk',group:'grass-mouth',bornS:sentenceCount,bornT:clockT,life:o?.life??120});
+    lastWordAt=clockT;audit('grass-mouth '+(immediate?'direct':fromHand?'handoff from hand':'raise and handoff'));
+  }
   // ---------- 绘制 ----------
   function render() {
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -3859,7 +3912,10 @@ export async function createLive2DBody(base, opts, entry, kit) {
     projection.multiplyByMatrix(model._modelMatrix);
     renderer.setMvpMatrix(projection);
     renderer.setRenderState(gl.getParameter(gl.FRAMEBUFFER_BINDING), [0, 0, canvas.width, canvas.height]);
-    renderer.drawModel();
+    const transfer=layers.find(c=>c.id==='GrassTransfer'&&c.src===GRASS_TRANSFER_SRC);
+    const restoreGrass=grassMouthPrototype.beforeDraw(virtualParams.get('GrassMouth')?.v??0,clockT,transfer?{...transfer.plan,age:clockT-transfer.t0}:null);
+    const restoreArm=grassMouthPrototype.beforeArmDraw(transfer);
+    try{renderer.drawModel();}finally{restoreArm();restoreGrass();}
   }
 
   /**
@@ -4184,6 +4240,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
     // 调试/测试：走真实的「松手 → 按峰值档位选 mood」分支（不经过 kit 的命中）
     debugRuaAfter(sec) { ruaPeak = sec; ruaPrevOn = true; stepRuaState({}); return clipList.at(-1)?.def.mood ?? null; },
     get clipDebug() { return clipList.map((c) => ({ mood: c.def.mood, age: +(clockT - c.t0 - (c.def.delay ?? 0)).toFixed(2), dur: c.def.dur })); },
+    get grassMouthDebug(){return {...grassMouthPrototype.debug,layers:layers.filter(c=>['GrassMouth','GrassTransfer'].includes(c.id)||c.src==='grass-mouth-smirk').map(c=>({id:c.id,src:c.src,kind:c.kind,keep:c.keep}))};},
     get partBoxDebug() { return { ...headBoxDbg, head: headBoxModel(), face: faceBoxModel(), extent: currentExtent() }; },
     /** 调试：每个部件自己的包围盒（logo 坐标，不含子树）——用来给分区定位置 */
     partMap() {
@@ -4516,6 +4573,9 @@ export async function createLive2DBody(base, opts, entry, kit) {
       model._model.loadParameters();
       beginPositionFrame();
       stepRuaState(frame);   // 松手反应（按峰值时长）
+      if(layers.some(c=>c.id==='GrassTransfer')&&(frame.rua||frame.mode==='sleep'||frame.mode==='drag')){
+        stopGrassTransfer(false);dropParam('GrassMouth');dropSrc('grass-mouth-smirk');
+      }
       applyFrame(face, frame, dt, !extent);
       // 服装/大小这类"状态"要压在 role 之上、并进入基准（换装后应该持久）。
       // 它们会写 key9/10/11/12（兔牙、钢盆、眼镜…），必须排在表情之前，
