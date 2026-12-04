@@ -826,6 +826,17 @@ function toneOf(text: string): string {
     },
   },
   {
+    file: 'host', id: 'touchZonePassThrough',
+    desc: '保留受限的poke zone字段：Coo 0.2.28 readTouch白名单此前丢弃分区，导致戳文本退回身上',
+    detect: (s) => !s.includes('export function readTouch(d) {') || s.includes("['head', 'face', 'hand', 'chest', 'belly', 'skirt', 'legs', 'tail', 'body'].includes(d.zone)"),
+    apply: (s) => {
+      const anchor = '    ...(d.woke === true && { woke: true }), ...(d.asleep === true && { asleep: true }),';
+      if (!s.includes('export function readTouch(d) {')) return s; // 旧版直接转发touch detail，不经过字段白名单
+      if (s.split(anchor).length !== 2) throw new Error('touchZonePassThrough：readTouch锚点缺失或不唯一');
+      return s.replace(anchor, anchor + "\n    ...(typeof d.zone === 'string' && ['head', 'face', 'hand', 'chest', 'belly', 'skirt', 'legs', 'tail', 'body'].includes(d.zone) && { zone: d.zone }),");
+    },
+  },
+  {
     file: 'host', id: 'musicSubscription',
     desc: '按ear轴订阅音频，off/非听歌形象不拉采集；切回重新连接',
     detect: (s) => s.includes('const updateMusicSubscription ='),

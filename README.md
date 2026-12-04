@@ -1,9 +1,9 @@
 # 大肥鱼 · Coo 桌宠形象包
 
-> 标准版 **1.14.54** ｜ 高清版 **HD 1.6.23**（[`hd` 分支](https://github.com/FXYXL/dafeiyu-coo-figure/tree/hd)）
+> 标准版 **1.14.55** ｜ 高清版 **HD 1.6.24**（[`hd` 分支](https://github.com/FXYXL/dafeiyu-coo-figure/tree/hd)）
 > 更新记录：[Releases](https://github.com/FXYXL/dafeiyu-coo-figure/releases)
 
-> 本版更新：修复宿主补丁与 Coo 0.2.28 新增 intrinsicScale 布局参数不兼容的问题，保留新版缩放行为并恢复音乐状态桥接。叼草、收起草和其余形象内容沿用上一版。**请同时更新已安装的标准/HD 包，完全退出 Coo 并等更新结束后，运行本版补丁，再自行启动。**
+> 本版更新：修复 Coo 0.2.28 的触摸事件白名单会丢弃 zone、导致戳击文本都退回“身上”的兼容问题。仅透传九种受支持的部位值；旧版宿主仍直接转发。没有修改模型运行时。**请同时更新已安装的标准/HD 包，完全退出 Coo 并等更新结束后，运行本版补丁，再自行启动。**
 
 把「DeepSeek 免费公皮」（原本是 VTube Studio 生态的 Live2D 模型）改造成
 [Coopanion](https://github.com/Pal-AI-Lab/Coopanion)（[官网](https://coo.palailab.org/)）桌面宠物可用的形象包：
@@ -32,7 +32,7 @@
 
 | | 标准版 | 高清版 HD |
 |---|---|---|
-| 当前版本 | **1.14.54** | **1.6.23** |
+| 当前版本 | **1.14.55** | **1.6.24** |
 | 渲染画布 | 1024 × 1024 | 2048 × 2048 |
 | 贴图 | 长边 ≤ 2048 | 原始 4096×8192 / 8192²，运行时按 4096 封顶 |
 | 压缩包 | 约 28 MB | 约 60 MB |
