@@ -2,7 +2,7 @@
   "manifest": 2,
   "api": 2,
   "id": "deepseek-shenggong",
-  "version": "1.14.55",
+  "version": "1.14.56",
   "name": {
     "zh": "大肥鱼",
     "en": "DaFeiYu"
@@ -235,6 +235,71 @@
     }
   ],
   "presets": [],
+  "parts": [
+    {
+      "id": "head",
+      "name": {
+        "zh": "头",
+        "en": "head"
+      }
+    },
+    {
+      "id": "face",
+      "name": {
+        "zh": "脸",
+        "en": "cheek"
+      }
+    },
+    {
+      "id": "hand",
+      "name": {
+        "zh": "手",
+        "en": "hand"
+      }
+    },
+    {
+      "id": "chest",
+      "name": {
+        "zh": "胸口",
+        "en": "chest"
+      }
+    },
+    {
+      "id": "belly",
+      "name": {
+        "zh": "肚子",
+        "en": "belly"
+      }
+    },
+    {
+      "id": "skirt",
+      "name": {
+        "zh": "裙摆",
+        "en": "skirt"
+      }
+    },
+    {
+      "id": "legs",
+      "name": {
+        "zh": "腿",
+        "en": "legs"
+      }
+    },
+    {
+      "id": "tail",
+      "name": {
+        "zh": "尾巴",
+        "en": "tail"
+      }
+    },
+    {
+      "id": "body",
+      "name": {
+        "zh": "身体",
+        "en": "body"
+      }
+    }
+  ],
   "vocab": [
     {
       "id": "happy",

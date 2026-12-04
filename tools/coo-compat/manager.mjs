@@ -215,6 +215,8 @@ export function prepare({dir,pack=defaultPack(),out,liveProbe=true,logs}) {
     for(const relative of ['figure.json',patchRelative(pack),'tools/music/probe.ps1','tools/music/NAudio.dll','tools/music/music-ear.ts',
       'tools/test-music-bridge.mjs','tools/test-interaction-kit.mjs','tools/test-music-probe-live.mjs'])copy(safePath(path.resolve(pack),relative),safePath(capsule,relative));
     if(ownedRuntime(pack)){
+      copy(safePath(path.resolve(pack),'tools/test-rua-touch.mjs'),safePath(capsule,'tools/test-rua-touch.mjs'));
+      if(manifest.parts?.length)copy(safePath(path.resolve(pack),'tools/test-touch-parts.mjs'),safePath(capsule,'tools/test-touch-parts.mjs'));
       for(const relative of ['runtime/origin.json','runtime/kit/body.js','runtime/kit/rig.js','runtime/upstream/body.js','runtime/upstream/identity.json'])copy(safePath(path.resolve(pack),relative),safePath(capsule,relative));
       migrateHostKit(capsule,before,stage);
       for(const name of ['test-music-bridge.mjs','test-interaction-kit.mjs']){
@@ -243,6 +245,8 @@ export function prepare({dir,pack=defaultPack(),out,liveProbe=true,logs}) {
     check('javascript-typescript-syntax',()=>({ok:syntax.every(s=>s.ok)}));
     check('host-frame-music-bridge',()=>run(path.join(capsule,'tools/test-music-bridge.mjs'),[stage],path.join(reportDir,'music-bridge.log')));
     check('rua-admission-cancel',()=>run(path.join(capsule,'tools/test-interaction-kit.mjs'),[stage],path.join(reportDir,'interaction.log')));
+    if(report.runtimeProfile==='pack-owned-kit'&&manifest.parts?.length)check('official-touch-parts',()=>run(path.join(capsule,'tools/test-touch-parts.mjs'),[stage],path.join(reportDir,'touch-parts.log')));
+    if(report.runtimeProfile==='pack-owned-kit')check('rua-touch-metadata',()=>run(path.join(capsule,'tools/test-rua-touch.mjs'),[stage],path.join(reportDir,'rua-touch.log')));
     if(liveProbe)check('powershell-wasapi',()=>run(path.join(capsule,'tools/test-music-probe-live.mjs'),[path.join(stage,'web/music/probe.ps1')],path.join(reportDir,'wasapi.log')));
     else report.checks.push({name:'powershell-wasapi',ok:false,skipped:true});
     const afterSource=inspect({dir,pack});
