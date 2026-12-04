@@ -614,11 +614,21 @@ function toneOf(text: string): string {
   {
     file: 'world', id: 'pokeZonePass',
     desc: '把戳的分区传给文本',
-    detect: (s) => s.includes('m.poked(u, t.count, t.zone)'),
+    detect: (s) => s.includes('m.poked(u, t.count, t.zone)') || s.includes('m.poked(u, t.count, t.part ? undefined : t.zone)'),
     apply: (s) => {
       const a = "case 'poke': text = t.woke ? m.pokedAwake(u) : m.poked(u, t.count); break;";
       if (!s.includes(a)) throw new Error('pokeZonePass：锚点未命中');
       return s.replace(a, "case 'poke': text = t.woke ? m.pokedAwake(u) : m.poked(u, t.count, t.zone); break;");
+    },
+  },
+  {
+    file: 'world', id: 'pokePartText',
+    desc: '官方part已有清单校验与本地化附注时，正文不再重复zone；旧宿主和未声明part保留zone回退',
+    detect: (s) => !s.includes('manifest.parts.some(') || s.includes('m.poked(u, t.count, t.part ? undefined : t.zone)'),
+    apply: (s) => {
+      const anchor = 'm.poked(u, t.count, t.zone)';
+      if (s.split(anchor).length !== 2) throw new Error('pokePartText：戳击文本锚点缺失或不唯一');
+      return s.replace(anchor, 'm.poked(u, t.count, t.part ? undefined : t.zone)');
     },
   },
   // ===== 听歌的耳朵（2026-11-24）=====
@@ -834,6 +844,26 @@ function toneOf(text: string): string {
       if (!s.includes('export function readTouch(d) {')) return s; // 旧版直接转发touch detail，不经过字段白名单
       if (s.split(anchor).length !== 2) throw new Error('touchZonePassThrough：readTouch锚点缺失或不唯一');
       return s.replace(anchor, anchor + "\n    ...(typeof d.zone === 'string' && ['head', 'face', 'hand', 'chest', 'belly', 'skirt', 'legs', 'tail', 'body'].includes(d.zone) && { zone: d.zone }),");
+    },
+  },
+  {
+    file: 'host', id: 'touchRuaPassThrough',
+    desc: '仅对四种rua事件保留受限档位、有效秒数和头盒，避免readTouch过滤后消息恒为0秒',
+    detect: (s) => !s.includes('export function readTouch(d) {') || s.includes('// dafeiyu: bounded rua metadata'),
+    apply: (s) => {
+      if (!s.includes('export function readTouch(d) {')) return s;
+      const anchor = '    kind: String(d.kind),';
+      if (s.split(anchor).length !== 2) throw new Error('touchRuaPassThrough：readTouch锚点缺失或不唯一');
+      return s.replace(anchor, anchor + `
+    // dafeiyu: bounded rua metadata
+    ...(['rua-start', 'rua-tier', 'rua-still', 'rua-end'].includes(String(d.kind)) && {
+      ...(Number.isInteger(d.tier) && d.tier >= 0 && d.tier <= 3 && { tier: d.tier }),
+      ...(typeof d.seconds === 'number' && Number.isFinite(d.seconds) && d.seconds >= 0 && { seconds: d.seconds }),
+      ...(typeof d.hx === 'number' && Number.isFinite(d.hx) && { hx: d.hx }),
+      ...(typeof d.hy === 'number' && Number.isFinite(d.hy) && { hy: d.hy }),
+      ...(typeof d.rx === 'number' && Number.isFinite(d.rx) && d.rx > 0 && { rx: d.rx }),
+      ...(typeof d.ry === 'number' && Number.isFinite(d.ry) && d.ry > 0 && { ry: d.ry }),
+    }),`);
     },
   },
   {

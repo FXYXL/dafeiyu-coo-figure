@@ -1088,14 +1088,15 @@ export function createPet(els, opts) {
         const wasAsleep = pet.mode === 'sleep';
         setMode('wake', { startle: true }); pet.sqv -= 2.2; pet.nextAt = T + 2.4;
         play('surprised', 'face');
-        onEvent('touch', { kind: 'poke', woke: wasAsleep, zone: _pz, side: _ps });
+        onEvent('touch', { kind: 'poke', woke: wasAsleep, part: _pz, zone: _pz, side: _ps });
         custom?.poke?.(_pz, _ps);
       } else if (pet.mode !== 'dizzy') {
         play('poke', 'touch');
         // 2026-11-23：随机表情和随机蹦一下都删掉——它们会和形象按分区演的那条抢脸/抢动作
         // （用户：戳完先歪一下头，然后就没了）。改成把分区和侧别交给形象。
         custom?.poke?.(_pz, _ps);
-        onEvent('touch', { kind: 'poke', zone: _pz, side: _ps });
+        // Official part drives reporting/aggregation; zone remains for older patched hosts.
+        onEvent('touch', { kind: 'poke', part: _pz, zone: _pz, side: _ps });
       }
     }
     press = null;

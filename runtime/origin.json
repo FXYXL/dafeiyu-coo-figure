@@ -7,9 +7,9 @@
   "cooVersion": "0.2.24",
   "sourcePackageVersion": "0.2.0",
   "modified": true,
-  "modifications": "Existing DaFeiYu kit patches (47 entries), accepted on 2026-11-26; 2026-11-30 adds an optional per-word sound override so eye-half keeps its visual emotion without the yawn sound. Pending manual acceptance.",
+  "modifications": "Existing DaFeiYu kit patches (47 entries), accepted on 2026-11-26; per-word sound override accepted in later releases; 2026-12-04 adds official touch part alongside legacy zone without changing hit zones or poke animations. Parts integration accepted on the installed Coo 0.2.28 by the user on 2026-12-04.",
   "files": {
-    "kit/body.js": "5c93c11332505952c54ac8be8cb2fe880bb7d86c247686b79d4bc85754aa7ffb",
+    "kit/body.js": "fecb23a35bce3f43213dd7b50af1a1a877bafc16f9819f01523429b36262be69",
     "kit/rig.js": "9751ad311707423a0899c4f45a412d1496173fda7c0a1c694546125c4f6ad00b"
   },
   "upstreamBodyHash": "ede3feed0b43474fb833ba2a4a56b6c0fde255bcca54a09c350d235f8749df5a"
