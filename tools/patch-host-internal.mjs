@@ -801,10 +801,29 @@ function toneOf(text: string): string {
     file: 'host', id: 'musicHostStatus',
     desc: '主窗口保存iframe音乐状态，提供musicActive查询',
     detect: (s) => s.includes('musicActive: () => musicSession') && s.includes('musicSession = m.musicActive === true'),
-    apply: (s) => s
-      .replace('    let layout = null, z = null, words = null;', '    let layout = null, z = null, words = null;\n    let musicSession = false;')
-      .replace('      pack: pack.id,', '      pack: pack.id,\n      musicActive: () => musicSession,')
-      .replace('        layout = readLayout(m.layout, size);', '        musicSession = m.musicActive === true;\n        layout = readLayout(m.layout, size);'),
+    apply: (s) => {
+      let out = s;
+      const newline = String.fromCharCode(10);
+      const replaceOnce = (source, anchor, next, label) => {
+        if (source.split(anchor).length !== 2) throw new Error('musicHostStatus：' + label + ' 锚点缺失或不唯一');
+        return source.replace(anchor, next);
+      };
+      out = replaceOnce(out,
+        '    let layout = null, z = null, words = null;',
+        ['    let layout = null, z = null, words = null;', '    let musicSession = false;'].join(newline),
+        '布局状态');
+      out = replaceOnce(out,
+        ['      pack: pack.id,'].join(newline),
+        ['      pack: pack.id,', '      musicActive: () => musicSession,'].join(newline),
+        '形象查询接口');
+      const layoutAnchors = [
+        '        layout = readLayout(m.layout, size);',
+        '        layout = readLayout(m.layout, size, pack.intrinsicScale);',
+      ];
+      const matches = layoutAnchors.filter(anchor => out.split(anchor).length === 2);
+      if (matches.length !== 1) throw new Error('musicHostStatus：布局读取锚点缺失或不唯一');
+      return out.replace(matches[0], ['        musicSession = m.musicActive === true;', matches[0]].join(newline));
+    },
   },
   {
     file: 'host', id: 'musicSubscription',
