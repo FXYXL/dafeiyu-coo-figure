@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import {spawnSync} from 'node:child_process';
 import {inspect,prepare,apply,revert,targets,assets,hash,processBlockers} from './coo-compat/manager.mjs';
 const pack=path.resolve(import.meta.dirname,'..');
@@ -19,6 +20,18 @@ const snapshot=()=>paths.map(p=>fs.existsSync(path.join(engine,p))?hash(fs.readF
 const base=snapshot(),identity=inspect({dir:app,pack}).identities;
 const blocked=(fn,re)=>{const before=snapshot();assert.throws(fn,re);assert.deepEqual(snapshot(),before);};
 const plan=prepare({dir:app,pack,out:path.join(out,'fresh')});assert.equal(plan.status,'prepared',plan.error);checks.push('fresh host-only preparation, syntax, real WASAPI, real wrapper/host/frame and rua');
+const stagedHost=fs.readFileSync(path.join(plan.reportDir,'staged-engine/web/body-host.js'),'utf8');
+const readTouchAt=stagedHost.indexOf('export function readTouch(d) {');
+if(readTouchAt>=0){
+  const readTouchEnd=stagedHost.indexOf('\n}',readTouchAt)+2;assert(readTouchEnd>readTouchAt);
+  const readTouchSource=stagedHost.slice(readTouchAt,readTouchEnd).replace('export function readTouch','function readTouch');
+  const readTouch=vm.runInNewContext('(()=>{'+readTouchSource+';return readTouch;})()');
+  for(const zone of ['head','face','hand','chest','belly','skirt','legs','tail','body']){
+    const got=JSON.parse(JSON.stringify(readTouch({kind:'poke',zone,side:-1})));assert.deepEqual(got,{kind:'poke',zone});
+  }
+  assert.equal(readTouch({kind:'poke',zone:'untrusted'}).zone,undefined);
+}else assert(stagedHost.includes('onEvent?.(ev.kind, d)'), 'Legacy host should forward touch details unchanged');
+checks.push('bounded poke zones survive Coo host touch sanitization');
 const originalBody=fs.readFileSync(path.join(engine,'web/kit/body.js'));
 blocked(()=>apply({reportDir:plan.reportDir,processQuery:()=>[{name:'Coopanion.exe',pid:1}]}),/退出 Coo/);checks.push('running app blocks writes');
 const candidate=path.join(plan.reportDir,'staged-engine/web/body-host.js'),saved=fs.readFileSync(candidate);fs.appendFileSync(candidate,'// bad');blocked(()=>apply({reportDir:plan.reportDir,processQuery:noProcesses}),/候选文件/);fs.writeFileSync(candidate,saved);checks.push('tampered staged bytes blocked');
@@ -29,8 +42,8 @@ const pkg=path.join(app,'resources/app/package.json'),pkgBytes=fs.readFileSync(p
 const core=path.join(app,'resources/app/build/cortico/src/core/language.ts');fs.appendFileSync(core,'// changed');blocked(()=>revert({reportDir:plan.reportDir,processQuery:noProcesses}),/主程序文件/);fs.writeFileSync(core,'// fixture\n');checks.push('same-version core drift rejected');
 const backup=path.join(plan.reportDir,'before',plan.changes.find(e=>e.beforeHash!==null).relative),backupBytes=fs.readFileSync(backup);fs.appendFileSync(backup,'bad');blocked(()=>revert({reportDir:plan.reportDir,processQuery:noProcesses}),/备份损坏/);fs.writeFileSync(backup,backupBytes);checks.push('damaged backup rejected before rollback');
 revert({reportDir:plan.reportDir,processQuery:noProcesses});assert.deepEqual(snapshot(),base);checks.push('exact rollback including new audio assets');
-let injected=false;const nativeRename=fs.renameSync;
-try{fs.renameSync=function(from,to){if(!injected&&to===path.join(engine,plan.changes[1].relative)){injected=true;throw Error('simulated write failure');}return nativeRename(from,to);};blocked(()=>apply({reportDir:plan.reportDir,processQuery:noProcesses}),/rolled-back-after-error/);}finally{fs.renameSync=nativeRename;}
+let injected=false;const nativeRename=fs.renameSync;const failureEntry=plan.changes.at(-1);assert(failureEntry,'fixture must contain a writable patch');const failureTarget=path.join(engine,failureEntry.relative);
+try{fs.renameSync=function(from,to){if(!injected&&to===failureTarget){injected=true;throw Error('simulated write failure');}return nativeRename(from,to);};blocked(()=>apply({reportDir:plan.reportDir,processQuery:noProcesses}),/rolled-back-after-error/);}finally{fs.renameSync=nativeRename;}
 assert(injected);checks.push('write failure restores all original bytes');
 // Missing host anchor must not affect the actual source.
 const hostFile=path.join(engine,'web/figure-frame.js'),hostBytes=fs.readFileSync(hostFile);fs.writeFileSync(hostFile,hostBytes.toString().replace('body.step(m.dt, m.draw);','body.step(0);'));
