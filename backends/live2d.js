@@ -2216,6 +2216,69 @@ export async function createLive2DBody(base, opts, entry, kit) {
     if(o?.force || !ruaProtectionActive(kitRua))return true;
     recordRuaDrop(w,'admission');return false;
   }
+  // word-combinations-integration-v1
+  // Only synchronous public do() calls form a combination. Internal idle/music/skit
+  // scheduling never enters this scope; beat and speech boundaries end it too.
+  let wordCombination = null;
+  const defaultWordClip = g => !g.def.mood;
+  function endWordCombination() { wordCombination = null; }
+  function currentWordCombination() {
+    if (!wordCombination) {
+      const batch = wordCombination = { ids: new Set(), channelIds: new Set(), hand: false };
+      queueMicrotask(() => { if (wordCombination === batch) endWordCombination(); });
+    }
+    return wordCombination;
+  }
+  function yieldClipToWords(g, ids, hand) {
+    if (!defaultWordClip(g)) return;
+    g.wordOverrides ??= new Set();
+    for (const id of ids) g.wordOverrides.add(id);
+    if (hand && g.def.gesture) { g.wordHandOverride = true; g.handOff = true; }
+  }
+  function installWordCombinations(body) {
+    const original = body.do.bind(body);
+    body.do = (word, options) => {
+      if (options?.idle) return original(word, options);
+      const batch = currentWordCombination();
+      const before = new Set(layers), clipsBefore = new Set(clipList);
+      const result = original(word, options);
+      const newClips = clipList.filter(g => !clipsBefore.has(g));
+      // Manual movement clips (nod/shake/tilt etc.) are explicit actions, while
+      // an emotion clip's authored pose is its default for this combination.
+      for (const g of newClips) {
+        if (!g.def.mood && !g.def.tag?.startsWith('emo:')) g.explicitWordAction = true;
+      }
+      const added = layers.filter(c => !before.has(c) && (!c.clip || c.clip.explicitWordAction));
+      const channelIds = new Set(added.filter(c => !c.clip).map(c => resolveId(c.id)));
+      const actionIds = new Set(added.filter(c => c.clip).map(c => resolveId(c.id)));
+      const ids = new Set([...channelIds, ...actionIds]);
+      // Angle writes also feed their matching position input.
+      for (const targets of [ids, channelIds]) {
+        for (const id of [...targets]) if (ANGLE_TO_POS[id]) targets.add(ANGLE_TO_POS[id]);
+      }
+      // EyeSmile and the two squint parameters describe the same lower lids.
+      for (const targets of [ids, channelIds]) {
+        if (targets.has('EyeSmile')) { targets.add('REyeSquint'); targets.add('LEyeSquint'); }
+      }
+      const hand = added.some(c => c.hand || paramActs[c.src]?.hand);
+      for (const id of ids) batch.ids.add(id);
+      for (const id of channelIds) batch.channelIds.add(id);
+      batch.hand ||= hand;
+      // Existing clips surrender these parameters for the rest of their life:
+      // a short explicit action ending must not revive an older default pose.
+      for (const g of clipList) {
+        // An explicit channel is more specific than a movement clip's default.
+        // Movement clips supersede older clips, but never suppress themselves.
+        if (g.explicitWordAction) {
+          yieldClipToWords(g, channelIds, hand);
+          if (!newClips.includes(g)) yieldClipToWords(g, actionIds, hand);
+        } else yieldClipToWords(g, ids, hand);
+      }
+      // Reverse order in the same synchronous combination has identical priority.
+      for (const g of newClips) yieldClipToWords(g, g.explicitWordAction ? batch.channelIds : batch.ids, batch.hand);
+      return result;
+    };
+  }
   function actWord(w, fromFace, o) {
     if (!allowWord(w,o)) return true;
     if(w==='grass-mouth'||w==='grass-mouth-hold'){startGrassMouth(o,w==='grass-mouth-hold');return true;}
@@ -2237,7 +2300,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
     // 她收到「摸头」事件后会自己说一句话，那句话带的〔歪头〕会把头抢过去，
     // 看起来就是「摸后动作完全没生效，只歪了一下头」（用户 2026-11-23 实测）。
     // 他们的等价物是 Tick() 里的 `if (... || Touching || mood != null) return;`。
-    if (clipAlive() && !o?.force && wordTouchesClip(w)) {
+    if (clipList.some(c => c.def.mood) && !o?.force && wordTouchesClip(w)) {
       audit('word-drop ' + w + '（摸后 mood 在演，参数归它）');
       return false;
     }
@@ -2551,6 +2614,11 @@ export async function createLive2DBody(base, opts, entry, kit) {
    *  id 已经是模型名（建层时过过 resolveId），值还是他们的 VTS 输入空间，
    * 所以要过 VTS_IN；EyeOpen 是乘数、View* 是虚拟参数、Angle* 要派生 Position*。 */
   function writeParamVal(id, v, t) {
+    if (id === 'WordEyeOpenL' || id === 'WordEyeOpenR') {
+      const delta = clamp(1 + v, 0, 1) - 1;
+      if (id === 'WordEyeOpenL') lidAdd.L += delta; else lidAdd.R += delta;
+      return;
+    }
     if (id === 'EyeOpen') {   // 乘数：负数 = 额外闭合（melt 的快眨两下）
       // 2026-11-24：**不能直接写 ParamEyeL/ROpen**（合表后这一步排在 eyeBlink 之前，
       // 会被眨眼 updater 每帧写回 1 —— 问候/融化/打哈欠的闭眼全丢了）。
@@ -2665,6 +2733,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
       for (const c of layers) {
         if (!c.clip) continue;
         const g = c.clip;
+        if (defaultWordClip(g) && g.wordOverrides?.has(c.id)) continue;
         const age = t - g.t0 - (g.def.delay ?? 0);
         if (age < 0) continue;   // 延迟期（他们松手后 1.5s 空档）什么都不写
         let acc = byClip.get(g);
@@ -2695,6 +2764,14 @@ export async function createLive2DBody(base, opts, entry, kit) {
         const blend = new Map();   // 参数 → { sum, wsum }
         const pick = new Map();    // 参数 → { v, w, t0 }
         for (const [g, acc] of byClip) {
+          // A binocular EyeOpen track must yield only the explicitly controlled
+          // eye. Do not turn a one-eye wink into a change to the other eye.
+          if (defaultWordClip(g) && acc.has('EyeOpen') &&
+              (g.wordOverrides?.has('ParamEyeLOpen') || g.wordOverrides?.has('ParamEyeROpen'))) {
+            const v = acc.get('EyeOpen'); acc.delete('EyeOpen');
+            if (!g.wordOverrides.has('ParamEyeLOpen')) acc.set('WordEyeOpenL', v);
+            if (!g.wordOverrides.has('ParamEyeROpen')) acc.set('WordEyeOpenR', v);
+          }
           for (const [id, v] of acc) {
             if (HARD.test(id)) {
               const p = pick.get(id);
@@ -2923,7 +3000,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
         LeanInput: [[0, 0], [.3, 6], [2, 5], [2.6, 0]],   // 照搬：+6 = 后仰
       },
     },
-  
+
     // ===== 第二批（2026-11-23）：思考 / 娇羞三条 / 挨打 / 悬停六条 =====
     // 思考：眼珠往上看 + 歪头 12° + 抬下巴 + 眉心，配竖手指（他们 Behavior.cs:37）
     thinking: {
@@ -3233,7 +3310,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
       // 手型：clip 开始抬起来；结束前 exitDur 秒开始放，落地时刻和身体回正同一帧。
       // （他们 EndMood 是 motion Off 和 clear 同一个 tick；我们的收手是一段 1.05s 的显式动画，
       //   不往前挪就会「人已经站直了手还举着」）
-      if (d.gesture && !c.hand) {
+      if (d.gesture && !c.wordHandOverride && !c.hand) {
         c.hand = true;
         // 手同一时刻只能有一只（他们 Hand 枚举）：上一条 clip 还举着就让它交棒 ——
         // 不再重复播一遍「举手」，也不允许它到点再放一次手（会变成放两次）。
@@ -3264,7 +3341,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
       if (!c.faceInit) {
         c.faceInit = true;
         const FACE_KEYS = ['key1', 'key2', 'key3', 'key4', 'key5', 'key6', 'key7', 'key13'];
-        for (const k of FACE_KEYS) if (k in (d.sets ?? {})) dropParam(k);
+        for (const k of FACE_KEYS) if (k in (d.sets ?? {}) && !c.wordOverrides?.has(k)) dropParam(k);
       }
 
       // 参数写入已经交给 writeLayers（表演层的 sets/keys 就是 layers[] 里的数据），
@@ -4999,7 +5076,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
   globalThis.__l2dCover = figure.__cover;
   globalThis.__l2dExpr = figure.__expr;
 
-  const onSpeechStart = () => { sentenceCount++; stopSkit('speech'); auditFlush(); };   // 新句冲审计缓冲
+  const onSpeechStart = () => { endWordCombination(); sentenceCount++; stopSkit('speech'); auditFlush(); };   // 新句冲审计缓冲
   const onSpeechEnd = () => { lastSpeechEnd = clockT; };
   // onBeat（气泡边界）：「每个【】表情是这句话的脸」——情绪脸（face-big 成员）在
   // 新气泡边界让位（原机制保留，用途正当：黑脸→害羞这类跨句换脸）。
@@ -5010,6 +5087,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
   const ADDON_WORDS = new Set(['blush', 'sweat', 'tears', 'bunny-teeth']);
   const faceBigWords = new Set(profile.exclusiveGroups?.['face-big'] ?? []);
   const onBeat = () => {
+    endWordCombination();
     if (ruaProtectionActive()) return;
     // 气泡边界：face-big 成员让位（一个情绪一次一张脸）。
     // 组合词展开后参数挂在零件上（眉毛/嘴/眼泪各自一条），靠条目的 group 认祖——
@@ -5049,5 +5127,6 @@ export async function createLive2DBody(base, opts, entry, kit) {
   // 不会把音频快照转进来。少了这一行，body.music 是 undefined，`body.music?.()` 静默无效——
   // 2026-11-24 真机上「一点反应都没有」就是这个原因。
   if (typeof figure.music === 'function') body.music = (data) => figure.music(data);
+  installWordCombinations(body);
   return body;
 }
