@@ -1423,7 +1423,10 @@ export default {
     body: {
       default: { params: { Clothes2: 0 } },
       type1: { fit: { zoom: 1.449, offset: [0, -0.992], autoFit: false }, params: { Clothes2: 0.4 } },
-      type2: { fit: { zoom: 3.97, offset: [0, -5.0], autoFit: false }, params: { Clothes2: 1 } },
+      // Accepted B/C proportions; keep existing ids for saved schemes.
+      type3: { fit: { zoom: 1.6742268041237112, offset: [0, -1.5561030927835051], autoFit: false }, params: { Clothes2: 0.65 } },
+      type4: { fit: { zoom: 1.9333333333333331, offset: [0.0018880208333333331, -1.9901874999999998], autoFit: false }, params: { Clothes2: 0.75 } },
+      type2: { fit: { zoom: 2.779, offset: [0, -3.506], autoFit: false }, params: { Clothes2: 1 } },
     },
     outfit: {
       // Clothes1：0=长裙 1=短裙（模型自带默认是 1，所以默认项要显式写 0）
