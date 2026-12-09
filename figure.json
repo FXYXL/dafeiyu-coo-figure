@@ -2,14 +2,14 @@
   "manifest": 2,
   "api": 2,
   "id": "deepseek-shenggong",
-  "version": "1.14.57",
+  "version": "1.14.58",
   "name": {
     "zh": "大肥鱼",
     "en": "DaFeiYu"
   },
   "about": {
-    "zh": "深海女仆。服装与配件可自由搭配（裙长/鞋/钢盆/胸口/尾巴/眼镜）+ 三档大小；表情与动作；头发/尾巴/裙摆/胸随动作与呼吸摆动；身体随行走倾斜。",
-    "en": "Deep-sea maid with mix-and-match outfit toggles, 3 sizes, expressions, gestures, physics and body lean."
+    "zh": "深海女仆。服装与配件可自由搭配（裙长/鞋/钢盆/胸口/尾巴/眼镜）+ 五档大小（六/五/四/三/二头身）；表情与动作；头发/尾巴/裙摆/胸随动作与呼吸摆动；身体随行走倾斜。",
+    "en": "Deep-sea maid with mix-and-match outfit toggles, 5 body proportions (6/5/4/3/2-head), expressions, gestures, physics and body lean."
   },
   "license": "仅供个人测试，请遵守模型自身的授权",
   "entry": "figure.js",
@@ -26,24 +26,40 @@
         {
           "id": "default",
           "name": {
-            "zh": "默认",
-            "en": "Default"
+            "zh": "默认（六头身）",
+            "en": "Default (6-head)"
           },
           "thumb": "thumb/body-default.png"
         },
         {
           "id": "type1",
           "name": {
-            "zh": "稍小",
-            "en": "Smaller"
+            "zh": "稍小（五头身）",
+            "en": "Smaller (5-head)"
           },
           "thumb": "thumb/body-type1.png"
         },
         {
+          "id": "type3",
+          "name": {
+            "zh": "四头身",
+            "en": "4-head"
+          },
+          "thumb": "thumb/body-type3.png"
+        },
+        {
+          "id": "type4",
+          "name": {
+            "zh": "三头身",
+            "en": "3-head"
+          },
+          "thumb": "thumb/body-type4.png"
+        },
+        {
           "id": "type2",
           "name": {
-            "zh": "Q 版",
-            "en": "Chibi"
+            "zh": "Q 版（二头身）",
+            "en": "Chibi (2-head)"
           },
           "thumb": "thumb/body-type2.png"
         }
