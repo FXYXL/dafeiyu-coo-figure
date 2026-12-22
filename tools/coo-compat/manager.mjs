@@ -10,6 +10,27 @@ export const targets=['web/kit/body.js','web/body-host.js','web/figure-frame.js'
   'src/script.ts','src/model-text.ts','src/chat.ts','src/packs.ts','src/world.ts','src/server.ts'];
 export const assets=['web/music/probe.ps1','web/music/NAudio.dll','src/music-ear.ts'];
 const managed=[...targets,...assets];
+// The packed Core loads these entries before tsx. Keep all unrelated precompiled modules.
+const bundle='build/core-modules.json';
+const sourceKeys=managed.filter(f=>f.endsWith('.ts')).map(f=>'node_modules/cortico-world-desktop-pet/'+f);
+function installedPath(engine,relative){
+  if(relative!==bundle)return safePath(engine,relative);
+  const {appRoot}=resolveInstallation(engine);
+  if(!appRoot)throw Error('预编译模块必须位于完整安装中');
+  return safePath(appRoot,'resources/app/'+bundle);
+}
+function managedFor(engine){
+  return resolveInstallation(engine).appRoot&&fs.existsSync(installedPath(engine,bundle))?[...managed,bundle]:managed;
+}
+function shadowed(file,engine){
+  const data=json(file);
+  if(!data.sources||Array.isArray(data.sources)||typeof data.sources!=='object'||!data.packages||
+     !Object.hasOwn(data.sources,'core/boot.ts')||
+     !fs.readFileSync(safePath(resolveInstallation(engine).appRoot,'resources/app/core/modules.mjs'),'utf8').includes('source === undefined ? next('))
+    throw Error('未知的 Core 模块加载格式，请先适配');
+  const keys=sourceKeys.filter(k=>Object.hasOwn(data.sources,k));
+  return {data,keys};
+}
 const stateName='.coo-compat-state.json';
 export const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const json=p=>JSON.parse(fs.readFileSync(p,'utf8'));
@@ -74,8 +95,8 @@ export function safePath(root,relative) {
 }
 function copy(from,to){fs.mkdirSync(path.dirname(to),{recursive:true});fs.copyFileSync(from,to);}
 function inventory(root,paths){return paths.map(relative=>({relative,hash:digest(safePath(root,relative))}));}
-function equalInventory(root,expected,label) {
-  for(const item of expected)if(digest(safePath(root,item.relative))!==item.hash)throw Error(label+': '+item.relative);
+function equalInventory(root,expected,label,locate=safePath) {
+  for(const item of expected)if(digest(locate(root,item.relative))!==item.hash)throw Error(label+': '+item.relative);
 }
 
 export function resolveInstallation(input) {
@@ -183,14 +204,17 @@ function run(script,args,logFile){return command(process.execPath,[script,...arg
 
 export function inspect({dir,pack=defaultPack(),logs}) {
   const installation=resolveInstallation(dir),health=coreHealth(installation.appRoot);
-  const files=inventory(installation.engine,managed),requiredMissing=files.filter(f=>targets.includes(f.relative)&&f.hash===null).map(f=>f.relative);
+  const paths=managedFor(installation.engine);
+  const files=paths.map(relative=>({relative,hash:digest(installedPath(installation.engine,relative))}));
+  const blocked=paths.includes(bundle)?shadowed(installedPath(installation.engine,bundle),installation.engine).keys:[];
+  const requiredMissing=files.filter(f=>targets.includes(f.relative)&&f.hash===null).map(f=>f.relative);
   const runtime=ownedRuntime(pack);
   const patcher=path.resolve(pack,patchRelative(pack));
   const check=command(process.execPath,[patcher,'--dir='+installation.engine,'--check']);
   const identities=inspectEngineIdentity(installation.engine);
   const fingerprint=hash(JSON.stringify({health:health.identity,files,identities,state:digest(path.join(installation.engine,stateName))}));
   return {schema:1,installation,health,files,identities,fingerprint,requiredMissing,
-    patchStatus:check.ok&&(!runtime||files.find(e=>e.relative==='web/kit/body.js').hash!==runtime.files['kit/body.js'])?'applied':'missing-or-mismatched',legacyTransaction:fs.existsSync(path.join(installation.engine,'.petkit-transaction.json')),
+    shadowedModules:blocked,patchStatus:!blocked.length&&check.ok&&(!runtime||files.find(e=>e.relative==='web/kit/body.js').hash!==runtime.files['kit/body.js'])?'applied':'missing-or-mismatched',legacyTransaction:fs.existsSync(path.join(installation.engine,'.petkit-transaction.json')),
     runtimeTrial:!!installation.appRoot&&fs.existsSync(path.join(installation.appRoot,'.coo-runtime-trial.json')),
     logSignals:logSignals(installation.appRoot,logs),note:'补丁标记检查不等于运行正常。prepare 会在隔离副本执行语法和真实消息入口回归。'};
 }
@@ -210,7 +234,8 @@ export function prepare({dir,pack=defaultPack(),out,liveProbe=true,logs}) {
     const manifest=json(path.resolve(pack,'figure.json'));report.pack={id:manifest.id,version:manifest.version};
     if(!before.health.healthy||before.requiredMissing.length)throw Error('Coo 安装文件不完整，先修复原程序；未尝试打补丁。');
     const capsule=path.join(reportDir,'capsule'),stage=path.join(reportDir,'staged-engine');
-    for(const relative of managed)if(fs.existsSync(safePath(installation.engine,relative)))copy(safePath(installation.engine,relative),safePath(stage,relative));
+    const paths=managedFor(installation.engine);
+    for(const relative of paths)if(fs.existsSync(installedPath(installation.engine,relative)))copy(installedPath(installation.engine,relative),safePath(stage,relative));
     writeJson(path.join(stage,'package.json'),{type:'module'});
     for(const relative of ['figure.json',patchRelative(pack),'tools/music/probe.ps1','tools/music/NAudio.dll','tools/music/music-ear.ts',
       'tools/test-music-bridge.mjs','tools/test-interaction-kit.mjs','tools/test-music-probe-live.mjs'])copy(safePath(path.resolve(pack),relative),safePath(capsule,relative));
@@ -238,7 +263,13 @@ export function prepare({dir,pack=defaultPack(),out,liveProbe=true,logs}) {
     // Deliberately omit legacy .bak/.petkit-transaction from the stage: each preparation owns a new generation.
     check('patch-prepare',()=>run(patcher,['--dir='+stage,'--compat-stage'],path.join(reportDir,'patch-prepare.log')));
     check('patch-check',()=>run(patcher,['--dir='+stage,'--check'],path.join(reportDir,'patch-check.log')));
-    const patched=inventory(stage,managed);
+    if(paths.includes(bundle))check('core-module-precedence',()=>{
+      const file=safePath(stage,bundle),{data,keys}=shadowed(file,installation.engine);
+      for(const key of keys)delete data.sources[key];
+      if(keys.length)atomicWrite(file,Buffer.from(JSON.stringify(data)));
+      return {ok:!shadowed(file,installation.engine).keys.length,restoredSourceLoading:keys};
+    });
+    const patched=inventory(stage,paths);
     check('patch-idempotence',()=>{const result=run(patcher,['--dir='+stage,'--compat-stage'],path.join(reportDir,'patch-repeat.log'));equalInventory(stage,patched,'重复应用改变文件');return result;});
     const syntax=[];
     for(const relative of managed.filter(p=>/\.(js|ts)$/.test(p))){const log='syntax-'+path.basename(relative)+'.log';syntax.push({relative,log,...command(process.execPath,['--check',safePath(stage,relative)],path.join(reportDir,log))});}
@@ -266,8 +297,9 @@ function loadPrepared(reportDir) {
   const root=path.resolve(reportDir),report=json(path.join(root,'report.json'));
   if(report.schema!==1||report.status!=='prepared')throw Error('该报告没有通过完整隔离检查；不能应用。');
   if(report.reportDir!==root)throw Error('报告目录已移动，需重新准备。');
-  if(!Array.isArray(report.staged)||report.staged.length!==managed.length||new Set(report.staged.map(p=>p.relative)).size!==managed.length||report.staged.some(p=>!managed.includes(p.relative)))throw Error('报告目标清单损坏。');
-  if(!Array.isArray(report.changes)||report.changes.some(p=>!managed.includes(p.relative)))throw Error('报告修改清单损坏。');
+  const paths=managedFor(report.before.installation.engine);
+  if(!Array.isArray(report.staged)||report.staged.length!==paths.length||new Set(report.staged.map(p=>p.relative)).size!==paths.length||report.staged.some(p=>!paths.includes(p.relative)))throw Error('报告目标清单损坏。');
+  if(!Array.isArray(report.changes)||report.changes.some(p=>!paths.includes(p.relative)))throw Error('报告修改清单损坏。');
   const expected=hash(JSON.stringify({fingerprint:report.before.fingerprint,staged:report.staged,capsule:report.capsule,changes:report.changes,runtimeDependencies:report.runtimeDependencies}));
   if(report.planHash!==expected)throw Error('方案内容已变化，需重新检查。');
   equalInventory(path.join(root,'staged-engine'),report.staged,'候选文件被修改');
@@ -284,7 +316,7 @@ export function atomicWrite(file,bytes) {
   try{fs.writeFileSync(temp,bytes,{flag:'wx'});fs.renameSync(temp,file);}finally{fs.rmSync(temp,{force:true});}
 }
 function restoreBytes(root,backupDir,entries) {
-  for(const item of entries){const dest=safePath(root,item.relative);if(item.beforeHash===null)fs.rmSync(dest,{force:true});else atomicWrite(dest,fs.readFileSync(safePath(backupDir,item.relative)));}
+  for(const item of entries){const dest=installedPath(root,item.relative);if(item.beforeHash===null)fs.rmSync(dest,{force:true});else atomicWrite(dest,fs.readFileSync(safePath(backupDir,item.relative)));}
 }
 
 function assertGeneration(installation,identity,engineIdentity) {
@@ -302,7 +334,7 @@ function applyPrepared({reportDir,processQuery=queryProcesses}) {
   if(!report.changes.length)return {status:'already-applied',reportDir};
   const marker=safePath(engine,stateName),backup=path.join(reportDir,'before'),entries=report.changes;
   const previousState=fs.existsSync(marker)?fs.readFileSync(marker).toString('base64'):null;
-  for(const entry of entries)if(entry.beforeHash!==null){copy(safePath(engine,entry.relative),safePath(backup,entry.relative));if(digest(safePath(backup,entry.relative))!==entry.beforeHash)throw Error('备份内容与准备时不符：'+entry.relative);}
+  for(const entry of entries)if(entry.beforeHash!==null){copy(installedPath(engine,entry.relative),safePath(backup,entry.relative));if(digest(safePath(backup,entry.relative))!==entry.beforeHash)throw Error('备份内容与准备时不符：'+entry.relative);}
   const stagedBytes=new Map(entries.map(entry=>{const bytes=fs.readFileSync(safePath(path.join(reportDir,'staged-engine'),entry.relative));if(hash(bytes)!==entry.afterHash)throw Error('候选文件已变化：'+entry.relative);return [entry.relative,bytes];}));
   const transaction={schema:1,id:report.id,engine,appRoot:report.before.installation.appRoot,cooVersion:report.before.health.version,
     identity:report.before.health.identity,engineIdentity:report.before.identities,staged:report.staged,changes:entries,previousState,status:'writing',createdAt:new Date().toISOString()};
@@ -314,8 +346,8 @@ function applyPrepared({reportDir,processQuery=queryProcesses}) {
   let markerWritten=false;
   try {
     atomicWrite(marker,Buffer.from(JSON.stringify({schema:1,id:report.id,reportDir:path.resolve(reportDir),status:'writing'})));markerWritten=true;
-    for(const entry of entries){const dest=safePath(engine,entry.relative);if(digest(dest)!==entry.beforeHash)throw Error('写入前目标发生变化：'+entry.relative);atomicWrite(dest,stagedBytes.get(entry.relative));}
-    equalInventory(engine,report.staged,'写入后的内容校验失败');
+    for(const entry of entries){const dest=installedPath(engine,entry.relative);if(digest(dest)!==entry.beforeHash)throw Error('写入前目标发生变化：'+entry.relative);atomicWrite(dest,stagedBytes.get(entry.relative));}
+    equalInventory(engine,report.staged,'写入后的内容校验失败',installedPath);
     assertGeneration(report.before.installation,report.before.health.identity,report.before.identities);
     const checked=run(path.join(reportDir,'capsule',patchRelative(path.join(reportDir,'capsule'))),['--dir='+engine,'--check'],path.join(reportDir,'installed-check.log'));
     if(!checked.ok)throw Error('安装目录补丁复核失败');
@@ -325,7 +357,7 @@ function applyPrepared({reportDir,processQuery=queryProcesses}) {
   }catch(e){
     try{
       assertGeneration(report.before.installation,report.before.health.identity,report.before.identities);
-      for(const entry of entries){const installed=digest(safePath(engine,entry.relative));if(installed!==entry.beforeHash&&installed!==entry.afterHash)throw Error('文件被其他程序修改，停止自动恢复：'+entry.relative);}
+      for(const entry of entries){const installed=digest(installedPath(engine,entry.relative));if(installed!==entry.beforeHash&&installed!==entry.afterHash)throw Error('文件被其他程序修改，停止自动恢复：'+entry.relative);}
       restoreBytes(engine,backup,entries);if(markerWritten){if(previousState===null)fs.rmSync(marker,{force:true});else atomicWrite(marker,Buffer.from(previousState,'base64'));}transaction.status='rolled-back-after-error';
     }
     catch(recovery){transaction.status='recovery-required';transaction.recoveryError=recovery.message;}
@@ -336,8 +368,9 @@ function applyPrepared({reportDir,processQuery=queryProcesses}) {
 function revertTransaction({reportDir,processQuery=queryProcesses}) {
   const root=path.resolve(reportDir),t=json(path.join(root,'transaction.json'));
   if(t.schema!==1||!['applied','writing','reverting'].includes(t.status))throw Error('此事务没有可回退的应用记录。');
-  if(!Array.isArray(t.changes)||t.changes.some(p=>!managed.includes(p.relative)))throw Error('事务包含未知文件。');
-  if(!Array.isArray(t.staged)||t.staged.length!==managed.length||t.staged.some(p=>!managed.includes(p.relative)))throw Error('事务缺少完整目标指纹。');
+  const paths=t.staged?.some?.(p=>p.relative===bundle)?managedFor(t.engine):managed;
+  if(!Array.isArray(t.changes)||t.changes.some(p=>!paths.includes(p.relative)))throw Error('事务包含未知文件。');
+  if(!Array.isArray(t.staged)||t.staged.length!==paths.length||t.staged.some(p=>!paths.includes(p.relative)))throw Error('事务缺少完整目标指纹。');
   const installation=resolveInstallation(t.engine);assertStopped(installation,processQuery);
   const marker=safePath(t.engine,stateName),current=json(marker);
   if(current.id!==t.id||current.reportDir!==root)throw Error('当前安装对应另一次补丁事务；拒绝覆盖。');
@@ -347,23 +380,23 @@ function revertTransaction({reportDir,processQuery=queryProcesses}) {
   if(installation.appRoot)equalInventory(installation.appRoot,t.identity,'Coo 主程序文件已变化，禁止回退');
   if(JSON.stringify(inspectEngineIdentity(t.engine))!==JSON.stringify(t.engineIdentity))throw Error('引擎基础文件已变化，禁止回退');
   for(const entry of t.staged){
-    const changed=t.changes.find(p=>p.relative===entry.relative),installed=digest(safePath(t.engine,entry.relative));
+    const changed=t.changes.find(p=>p.relative===entry.relative),installed=digest(installedPath(t.engine,entry.relative));
     if(installed!==entry.hash&&!(changed&&['writing','reverting'].includes(t.status)&&installed===changed.beforeHash))throw Error('安装文件已被更新或修改，拒绝回退：'+entry.relative);
   }
   for(const entry of t.changes){
-    const installed=digest(safePath(t.engine,entry.relative));
+    const installed=digest(installedPath(t.engine,entry.relative));
     if(installed!==entry.afterHash&&!(['writing','reverting'].includes(t.status)&&installed===entry.beforeHash))throw Error('安装文件已被更新或修改，拒绝回退：'+entry.relative);
     if(entry.beforeHash!==null&&digest(safePath(path.join(root,'before'),entry.relative))!==entry.beforeHash)throw Error('回退备份损坏：'+entry.relative);
   }
   // Keep current bytes so an ordinary write failure during revert can itself be undone.
   const recovery=path.join(root,'pre-revert');
   const oldMarker=fs.readFileSync(marker);
-  const before=t.changes.map(entry=>{const file=safePath(t.engine,entry.relative),h=digest(file);if(h!==null)copy(file,safePath(recovery,entry.relative));return {...entry,beforeHash:h};});
+  const before=t.changes.map(entry=>{const file=installedPath(t.engine,entry.relative),h=digest(file);if(h!==null)copy(file,safePath(recovery,entry.relative));return {...entry,beforeHash:h};});
   const previousStatus=t.status;
   t.status='reverting';writeJson(path.join(root,'transaction.json'),t);
   try {
     for(const entry of t.changes){
-      const dest=safePath(t.engine,entry.relative),was=before.find(p=>p.relative===entry.relative);
+      const dest=installedPath(t.engine,entry.relative),was=before.find(p=>p.relative===entry.relative);
       if(digest(dest)!==was.beforeHash)throw Error('回退时文件被其他程序修改：'+entry.relative);
       if(entry.beforeHash===null)fs.rmSync(dest,{force:true});else atomicWrite(dest,fs.readFileSync(safePath(path.join(root,'before'),entry.relative)));
     }
@@ -374,7 +407,7 @@ function revertTransaction({reportDir,processQuery=queryProcesses}) {
   }catch(e){
     try{
       assertGeneration(installation,t.identity,t.engineIdentity);
-      for(const entry of t.changes){const installed=digest(safePath(t.engine,entry.relative)),was=before.find(p=>p.relative===entry.relative);if(installed!==entry.beforeHash&&installed!==was.beforeHash)throw Error('回退时检测到第三方修改：'+entry.relative);}
+      for(const entry of t.changes){const installed=digest(installedPath(t.engine,entry.relative)),was=before.find(p=>p.relative===entry.relative);if(installed!==entry.beforeHash&&installed!==was.beforeHash)throw Error('回退时检测到第三方修改：'+entry.relative);}
       restoreBytes(t.engine,recovery,before);atomicWrite(marker,oldMarker);t.status=previousStatus;
     }catch(recoveryError){t.status='recovery-required';t.recoveryError=recoveryError.message;}
     t.error=e.message;writeJson(path.join(root,'transaction.json'),t);throw Error(e.message+'；恢复状态：'+t.status);
