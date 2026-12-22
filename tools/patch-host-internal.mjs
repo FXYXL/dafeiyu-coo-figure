@@ -698,8 +698,8 @@ function toneOf(text: string): string {
     desc: '/pet 页连 /music，把快照转发给形象 iframe',
     detect: (s) => s.includes('connectMusic'),
     apply: (s) => {
-      const a = "    const timer = setTimeout(() => fail(new Error(t('figure.notReady', { seconds: READY_MS / 1000 }))), READY_MS);";
-      if (!s.includes(a)) throw new Error('musicBridge：锚点未命中');
+      const a = "    const post = (m) => { if (!gone) frame.contentWindow?.postMessage(m, '*'); };";
+      if (s.split(a).length !== 2) throw new Error('musicBridge：消息发送锚点缺失或不唯一');
       const add = [
         '    // 听歌的耳朵：引擎把 50ms 音频快照从 /music 推过来，转发给形象 iframe。',
         '    // 形象 iframe 的 CSP 只能连自己的包目录，不能自己连；这里是普通页面，连本机 WS 没问题。',
@@ -714,7 +714,7 @@ function toneOf(text: string): string {
         "    if (location.pathname === '/pet') connectMusic();",
         '',
       ].join('\n');
-      return s.replace(a, add + a);
+      return s.replace(a, a + '\n' + add);
     },
   },
   {
@@ -770,10 +770,11 @@ function toneOf(text: string): string {
     desc: '听歌时提帧，并按屏幕刷新率取整数分之一（165Hz → 82.5，144 → 72，120 → 60）',
     detect: (s) => s.includes('const musicOn = !!body?.musicActive?.()'),
     apply: (s) => {
-      const a = '  const full = drawn && (prefs.lockFrameRate || !!at()?.moving || (!!host && drawnScale.moving) || performance.now() < smoothUntil);';
-      if (!s.includes(a)) throw new Error('musicFrame：锚点未命中');
+      const rates = s.match(/^  const full = drawn && \(prefs\.lockFrameRate \|\| !!at\(\)\?\.moving \|\| \(!!host && (?:drawnScale\.moving|\(drawnScale\.moving \|\| riseShown !== floor\.rise\))\) \|\| performance\.now\(\) < smoothUntil\);$/gm);
+      if (rates?.length !== 1) throw new Error('musicFrame：帧率判断缺失或不唯一');
+      const a = rates[0];
       const repl = [
-        '  const full = drawn && (prefs.lockFrameRate || !!at()?.moving || (!!host && drawnScale.moving) || performance.now() < smoothUntil);',
+        a,
         '  // 听歌摆动：① 待机 30fps 太稀，慢摆看着一卡一卡 → 提帧；',
         '  // ② 帧率要能整除屏幕刷新率，否则 2.75 个周期只能 12/18ms 交替（一抖一抖）。',
         '  // 165Hz → 82.5、144 → 72、120 → 60、60 → 60（60 屏直接满帧）。',
@@ -830,9 +831,12 @@ function toneOf(text: string): string {
         '        layout = readLayout(m.layout, size);',
         '        layout = readLayout(m.layout, size, pack.intrinsicScale);',
       ];
-      const matches = layoutAnchors.filter(anchor => out.split(anchor).length === 2);
+      // 0.2.29 also reads layout on 'drawn'. Only 'frame' carries musicActive.
+      const matches = ['ready','shown'].flatMap(flag => layoutAnchors.map(line =>
+        "      } else if (m.t === 'frame' && " + flag + ") {" + newline + line))
+        .filter(anchor => out.includes(anchor));
       if (matches.length !== 1) throw new Error('musicHostStatus：布局读取锚点缺失或不唯一');
-      return out.replace(matches[0], ['        musicSession = m.musicActive === true;', matches[0]].join(newline));
+      return replaceOnce(out, matches[0], matches[0] + newline + '        musicSession = m.musicActive === true;', '逐帧状态');
     },
   },
   {

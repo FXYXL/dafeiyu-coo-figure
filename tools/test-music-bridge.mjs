@@ -36,8 +36,17 @@ const context={console,URL,performance,WebSocket:Socket,location:{pathname:'/pet
 let source=fs.readFileSync(path.join(engine,'web/body-host.js'),'utf8').replace(/^import[^\n]*\n/gm,'').replaceAll('export function','function');
 vm.runInNewContext(source+'\nglobalThis.loadBody = loadBody;',context);
 const pack={id:'fish',base:'/pack/',entry:'figure.js',export:'createFigureBody',axes:[{id:'ear',options:[{id:'music'},{id:'off'}]}],presets:[],vocab:[]};
-const promise=context.loadBody({layer:{appendChild(){}},pack,start:{scheme:'music'},bounds:{W:800,H:800,S:1}});
-await listener({source:frame.contentWindow,data:{t:'ready'}});const body=await promise;
+const promise=context.loadBody({layer:{appendChild(){}},pack,start:{scheme:'music'},bounds:{W:800,H:800,S:1},signal:new AbortController().signal});
+await listener({source:frame.contentWindow,data:{t:'ready'}});
+if(source.includes("m.t === 'drawn'")){
+  assert.equal(posts.at(-1).t,'draw');
+  await listener({source:frame.contentWindow,data:{t:'drawn',layout:null,loading:true}});
+  const pending=Symbol();
+  assert.equal(await Promise.race([promise,Promise.resolve(pending)]),pending);
+  await listener({source:frame.contentWindow,data:{t:'settled'}});
+  await listener({source:frame.contentWindow,data:{t:'drawn',layout:null,loading:false}});
+}
+const body=await promise;
 assert.equal(sockets.length,1);const a=sockets[0];a.onmessage({data:'{"rms":0.03}'});assert.equal(posts.at(-1).t,'music');
 // Music activity must cross the actual frame -> host return message.
 const frameSource=fs.readFileSync(path.join(engine,'web/figure-frame.js'),'utf8');
