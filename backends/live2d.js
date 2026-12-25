@@ -1657,8 +1657,135 @@ export async function createLive2DBody(base, opts, entry, kit) {
     for (const k of [...overlay.keys()]) if (k.startsWith(src + ':')) overlay.delete(k);
   };
   let lastWordAt = -99;   // 上次有新词的时刻：自动放松的计时基准（2.6）
+  // lifecycle-skit-integration-v1: 说话中状态判断、情绪保持态贴图续航与句中覆盖、小剧场逐字与大嘴咀嚼口型
   const RELAX_FADE = 1.5, SENT_LIFE = 2, SPEECH_END_DELAY = 2, IDLE_LIFE = 3;
   let sentenceCount = 0, bornSentence = -1, lastSpeechEnd = -99;
+  let inSpeech = false, lastSpeechStart = -99;
+  let skitTalkHost = false;
+  let skitLine = null;
+  let skitChewActive = false;
+  const EMO_TEX_KEYS = new Set(['key1', 'key2', 'key3', 'key4', 'key5', 'key6', 'key7', 'key8', 'key10', 'key13']);
+  const EYE_TEX_KEYS = ['key3', 'key4', 'key5', 'key6'];
+  const ADDON_OVERLAY_WORDS = new Set(['tears', 'sweat', 'bunny-teeth']);
+  const PROP_ONLY_WORDS = new Set(['glasses-face', 'monocle-face', 'pan-face', 'bunny-teeth']);
+  const emoFaceBigSet = new Set(profile.exclusiveGroups?.['face-big'] ?? []);
+  const SKIT_TYPING_RATE = 13;
+  const SKIT_PUNCT_PAUSE = 0.16;
+  const SKIT_ELLIPSIS_PAUSE = 0.26;
+  const SKIT_ELLIPSIS_RE = /[….]/;
+  const SKIT_DASH_RE = /[—─]/;
+  const SKIT_PUNCT_RE = /[,.!?;:…，。！？；：、—─]/;
+  const SKIT_SILENT_RE = /[\s,.!?;:…，。！？；：、—─~～「」『』()（）【】<>♪♬]/;
+  function skitCharPauseAt(text, idx) {
+    const ch = text[idx];
+    if (!ch || !SKIT_PUNCT_RE.test(ch)) return 0;
+    const next = text[idx + 1] ?? '';
+    if (SKIT_ELLIPSIS_RE.test(ch)) {
+      if (SKIT_ELLIPSIS_RE.test(next)) return 0;
+      const prev = text[idx - 1] ?? '';
+      return (ch === '…' || prev === '.') ? SKIT_ELLIPSIS_PAUSE : SKIT_PUNCT_PAUSE;
+    }
+    if (SKIT_DASH_RE.test(ch)) {
+      return SKIT_DASH_RE.test(next) ? 0 : SKIT_PUNCT_PAUSE;
+    }
+    if (SKIT_PUNCT_RE.test(next)) return 0;
+    return SKIT_PUNCT_PAUSE;
+  }
+  function estimateSkitTyping(text) {
+    const str = String(text ?? '');
+    if (!str.length) return 0;
+    let total = str.length / SKIT_TYPING_RATE;
+    for (let i = 0; i < str.length - 1; i++) total += skitCharPauseAt(str, i);
+    return total;
+  }
+  function buildSkitTimeline(text, chew) {
+    const str = String(text ?? '');
+    const events = [];
+    let t = 0, inParen = false;
+    for (let i = 0; i < str.length; i++) {
+      t += 1 / SKIT_TYPING_RATE;
+      const ch = str[i];
+      if (ch === '（' || ch === '(') inParen = true;
+      else if (ch === '）' || ch === ')') inParen = false;
+      else if (!inParen && !chew && !SKIT_SILENT_RE.test(ch)) events.push(t);
+      t += skitCharPauseAt(str, i);
+    }
+    return { events, total: t, hum: /[♪♬]/.test(str), chew: !!chew };
+  }
+  function isSkitChewStep(step) {
+    if (!step) return false;
+    if (step.mouth === 'chew') return true;
+    return typeof step.say === 'string' && /嚼/.test(step.say) && /[（(].*嚼.*[)）]/.test(step.say);
+  }
+  function clearPreviousEmoTextures(keepBatchId, skipIds) {
+    for (let n = layers.length - 1; n >= 0; n--) {
+      const c = layers[n];
+      if (c.clip || c.fadingOut) continue;
+      const owner = c.group ?? c.src;
+      const isEmoLayer = !!c.emoTex || (isTexKey(c.id) && emoFaceBigSet.has(owner) && !PROP_ONLY_WORDS.has(owner));
+      if (!isEmoLayer) continue;
+      if (keepBatchId && c.batchId === keepBatchId) continue;
+      if (skipIds?.has(c.id)) continue;
+      const age = clockT - c.t0;
+      const curK = envelope(c, age, c.keep ? lifeGate(c) : 1);
+      const curVal = (c.from ?? 0) + ((c.to ?? 0) - (c.from ?? 0)) * clamp(curK, 0, 1);
+      if (curVal <= 0.02) {
+        layers.splice(n, 1);
+        continue;
+      }
+      c.kind = 'set';
+      c.from = 0;
+      c.to = curVal;
+      c.t0 = clockT;
+      c.dur = 0.22;
+      c.in = 0;
+      c.out = 0.22;
+      c.keep = false;
+      c.emoTex = false;
+      c.fadingOut = true;
+    }
+  }
+  function startEmoClipWithTex(w, emo, o, opts) {
+    const isEmoClip = !!emo.tag?.startsWith('emo:');
+    const batchId = activeBatchId();
+    const keepTexEntries = isEmoClip
+      ? Object.entries(emo.sets ?? {}).filter(([k, v]) => EMO_TEX_KEYS.has(k) && v)
+      : [];
+    if (isEmoClip) {
+      clearPreviousEmoTextures(batchId, new Set(keepTexEntries.map(([k]) => k)));
+    }
+    let clipDef = emo.pushed && (o?.side ?? 1) < 0 ? mirrorPoke(emo) : emo;
+    if (keepTexEntries.length) {
+      const strippedSets = { ...(clipDef.sets ?? {}) };
+      for (const [k] of keepTexEntries) delete strippedSets[k];
+      clipDef = { ...clipDef, sets: strippedSets };
+    }
+    startLayerClip(clipDef);
+    if (keepTexEntries.length) {
+      const life = opts?.life ?? o?.life ?? pendingLife;
+      if (pendingLife != null) pendingLife = null;
+      const emoArc = (profile.emotionArc ?? {})[w] ?? null;
+      for (const [k, v] of keepTexEntries) {
+        if (EYE_TEX_KEYS.includes(k)) {
+          for (const ek of EYE_TEX_KEYS) if (ek !== k) dropParam(ek);
+        }
+        const idx = paramIndex.get(k);
+        const cur = idx !== undefined ? model._model.getParameterValueByIndex(idx) : 0;
+        setLayer(k, {
+          from: cur, to: v, dur: 1, in: 0.4, out: 0.4, keep: true,
+          emo: emoArc, emoTex: true, batchId,
+          bornS: sentenceCount, bornT: clockT,
+          src: w, group: opts?.skitId ? ('skit-' + opts.skitId) : w,
+          skit: !!opts?.skitId, life: life ?? undefined,
+        });
+      }
+      if (o?.idle) {
+        const idleSpan = life ? life + RELAX_FADE + 0.5 : (emo.dur ?? 3) + 0.5;
+        idleChannelWord = w;
+        idleChannelUntil = Math.max(idleChannelUntil, clockT + idleSpan);
+      }
+    }
+  }
   let currentTone = '';   // 2.3 tone：当前 beat 的语气（! = 感叹 / … = 省略）——pet-app 每 beat 下发   // 跟句寿命（2.6 改造）
 
   // ---------- 听歌（判定层，2026-11-24）----------
@@ -2064,6 +2191,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
     lastSkitId = def.id;
     skit = { def, t: 0, done: new Set() };
     skitSayUntil = 0;
+    skitLine = null;
     // 剧本期间把 kit 的闲时调度按住：不然她一边保持前倾一边自己溜达/跳/坐
     // （hold 是「多少秒内不自由漫游」，和 say 用的 holdRoam 同一路）
     // hold 要盖住**整段保持期 + 淡出**：条目在 life 到期后才开始 RELAX_FADE(1.5s) 淡出，
@@ -2077,6 +2205,9 @@ export async function createLive2DBody(base, opts, entry, kit) {
     audit('skit-stop ' + skit.def.id + ' ' + why);
     const life = skit.def.life ?? 15;
     skit = null;
+    skitLine = null;
+    if (skitChewActive) { overlayClear('skit-chew'); skitChewActive = false; }
+    if (why !== 'done') figure.emitBubble('', 0, { clear: true });
     // 被打断（说话/拖动/换姿势）时，已经做出来的动作还要挂完 life 再淡出 1.5 秒 ——
     // 这期间别让她自己走起来，否则就是「保持前倾 → 边走边歪」
     body?.set?.({ hold: life + RELAX_FADE + 0.5 });
@@ -2092,24 +2223,36 @@ export async function createLive2DBody(base, opts, entry, kit) {
       // 台词：他们一行是「台词|动作 动作 动作|秒数」，先发字再演动作（说着说着做）。
       // 走 custom.emitEvent → 页面临时气泡，不进 World 的 say 队列、不进聊天记录 ——
       // AI 不知道这句、也不会读回上下文。口型只在这句的时间里动（sec 的 78%，说完停一下）。
+      const chew = isSkitChewStep(s);
       if (s.say) {
-        // 气泡停留按字数算（彩蛋气泡是一次性全显示的，不是打字机）：
-        // 4 个字给 2 秒、28 个字给 5 秒，短句不闪、长句读得完。
-        figure.emitBubble(s.say, clamp(1.4 + s.say.length * 0.13, 2, 5));
-        skitSayUntil = skit.t + skitTalkSpan(s.say, s.sec ?? 3.4);
+        const typeSec = estimateSkitTyping(s.say);
+        const stepSec = s.sec ?? 3.4;
+        const bubbleSec = clamp(Math.max(typeSec + 1.4, stepSec), 2, 7);
+        figure.emitBubble(s.say, bubbleSec, { chew, skitId: skit.def.id, step: n });
+        const timeline = buildSkitTimeline(s.say, chew);
+        skitLine = {
+          startT: skit.t,
+          timeline,
+          chewUntil: chew ? skit.t + Math.max(1.6, stepSec * 0.88) : 0,
+          humUntil: timeline.hum ? skit.t + Math.min(stepSec, stepSec * 0.82) : 0,
+          say: s.say,
+        };
+        skitSayUntil = skit.t + timeline.total;
       } else {
-        skitSayUntil = skit.t;   // 这句没台词（「……」「（嚼嚼嚼）」之外的纯动作行）→ 闭嘴
+        skitLine = null;
+        skitSayUntil = skit.t;
       }
       // 2026-11-23：step 可以挂一条 clip（`clip: 'smug-face'` 或内联数据）——
       // 整段表演（常量 + 关键帧 + 手型 + 统一收尾）比一串通道词更有曲线，
       // 而且和这句台词同一个时间轴。挂了 clip 就不再跑下面那串 w 词（避免两套抢参数）。
       if (s.clip) {
+        const clipName = typeof s.clip === 'string' ? s.clip : (s.clip.tag || 'skit-clip');
         const def = typeof s.clip === 'string' ? EMO_CLIPS[s.clip] : s.clip;
         if (def) {
           // 这一步如果本来要「恢复」，先清场再演 clip —— 否则上一句的皱眉/歪头会叠在 clip 上
           const raw = Array.isArray(s.w) ? s.w : (s.w ? [s.w] : []);
           if (raw.some((x) => (typeof x === 'string' ? x : x?.w) === 'restore')) relaxChannels();
-          startLayerClip(def);
+          startEmoClipWithTex(clipName, def, {}, { skitId: skit.def.id, life: skit.def.life });
           continue;
         }
       }
@@ -2187,11 +2330,42 @@ export async function createLive2DBody(base, opts, entry, kit) {
     return Math.max(.45, Math.min(sec ?? 99, chars / 5.5 + pauses));
   }
 
-  /** 假口型：只在这句台词的时间里动嘴（两句之间的停顿闭嘴）。两条正弦交叉，像在念但没声音。 */
+  /** 小剧场「（嚼嚼嚼）」大嘴咀嚼口型与轻鼓腮曲线。 */
+  function skitChewLevel() {
+    if (!skit || !skitLine || !(skitLine.chewUntil > 0) || skit.t > skitLine.chewUntil) {
+      return { open: 0, puff: 0 };
+    }
+    const age = skit.t - skitLine.startT;
+    const span = Math.max(0.4, skitLine.chewUntil - skitLine.startT);
+    const env = clamp(age / 0.14, 0, 1) * clamp((span - age) / 0.2, 0, 1);
+    const phase = age * 2.5 * Math.PI * 2;
+    const open = Math.pow(Math.max(0, Math.sin(phase)), 1.15) * 0.96 * env;
+    const puff = Math.pow(Math.max(0, -Math.sin(phase)), 1.4) * 0.42 * env;
+    return { open, puff };
+  }
+
+  /** 小剧场口型：宿主逐字打字已接管时交由 frame.talk 单源驱动；兜底按逐字时间轴在省略号与旁白期间严格闭嘴。 */
   function skitTalk() {
-    if (!skit || skit.t > skitSayUntil) return 0;
-    const t = skit.t;
-    return clamp(0.45 + 0.5 * Math.sin(t * 13.1) * Math.sin(t * 3.7 + 1.1), 0, 1);
+    if (!skit || !skitLine) return 0;
+    if (skitLine.chewUntil > 0) return 0;
+    if (skitLine.humUntil > 0) {
+      if (skit.t > skitLine.humUntil) return 0;
+      return clamp(0.25 + 0.3 * (0.5 + 0.5 * Math.sin(skit.t * 7.2)), 0, 1);
+    }
+    if (skitTalkHost) return 0;
+    const age = skit.t - skitLine.startT;
+    const ev = skitLine.timeline?.events ?? [];
+    if (!ev.length || age < 0) return 0;
+    let best = 0;
+    for (let i = 0; i < ev.length; i++) {
+      const dt = age - ev[i];
+      if (dt < 0) break;
+      if (dt < 0.14) {
+        const env = Math.sin((dt / 0.14) * Math.PI);
+        if (env > best) best = env;
+      }
+    }
+    return best;
   }
 
   /** kit 的 doWord 入口。组合词在这里展开成一串基础词，同一帧各走各的通道；
@@ -2220,11 +2394,15 @@ export async function createLive2DBody(base, opts, entry, kit) {
   // Only synchronous public do() calls form a combination. Internal idle/music/skit
   // scheduling never enters this scope; beat and speech boundaries end it too.
   let wordCombination = null;
+  let wordBatchSeq = 0, currentBatchId = 0;
+  const activeBatchId = () => currentBatchId || (++wordBatchSeq);
   const defaultWordClip = g => !g.def.mood;
-  function endWordCombination() { wordCombination = null; }
+  function endWordCombination() { wordCombination = null; currentBatchId = 0; }
   function currentWordCombination() {
+    if (wordCombination && wordCombination.at !== clockT) endWordCombination();
     if (!wordCombination) {
-      const batch = wordCombination = { ids: new Set(), channelIds: new Set(), hand: false };
+      currentBatchId = ++wordBatchSeq;
+      const batch = wordCombination = { ids: new Set(), channelIds: new Set(), hand: false, at: clockT };
       queueMicrotask(() => { if (wordCombination === batch) endWordCombination(); });
     }
     return wordCombination;
@@ -2248,7 +2426,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
       for (const g of newClips) {
         if (!g.def.mood && !g.def.tag?.startsWith('emo:')) g.explicitWordAction = true;
       }
-      const added = layers.filter(c => !before.has(c) && (!c.clip || c.clip.explicitWordAction));
+      const added = layers.filter(c => !before.has(c) && !c.emoTex && (!c.clip || c.clip.explicitWordAction));
       const channelIds = new Set(added.filter(c => !c.clip).map(c => resolveId(c.id)));
       const actionIds = new Set(added.filter(c => c.clip).map(c => resolveId(c.id)));
       const ids = new Set([...channelIds, ...actionIds]);
@@ -2292,8 +2470,8 @@ export async function createLive2DBody(base, opts, entry, kit) {
     // 工具动作（走/跳/坐/点头…）没有 EMO_CLIPS 条目，照旧走通道。
     const emo = EMO_CLIPS[w];
     if (emo) {
-      stopMoodClips();   // 新情绪顶掉还在演的摸后/上一个情绪
-      startLayerClip(emo.pushed && (o?.side ?? 1) < 0 ? mirrorPoke(emo) : emo);
+      stopMoodClips();
+      startEmoClipWithTex(w, emo, o);
       return true;
     }
     // 摸后 mood 在演的时候，歪头/笑眼/前倾这类词一律让路：
@@ -2368,8 +2546,9 @@ export async function createLive2DBody(base, opts, entry, kit) {
     const dur = (keySpan || (def.dur ?? 2.4)) * mod.pace * mod.repeat * (toneEff?.pace ?? 1);
     // 3.9 闲时词登记：走跑跳开始（或兜底超时）由 stepIdleWords 按 src 撤掉通道条目
     if (o?.idle) {
+      const idleSpan = (def.state || def.keep) && life ? life + RELAX_FADE + 0.5 : dur + 0.2;
       idleChannelWord = w;
-      idleChannelUntil = Math.max(idleChannelUntil, now + dur + 0.2);
+      idleChannelUntil = Math.max(idleChannelUntil, now + idleSpan);
       audit('idle-word ' + w);
     }
     // 3.9c 表演期：词活跃期间视线看向屏幕。只算「演」的部分（dur），state 词的保持期
@@ -2401,6 +2580,10 @@ export async function createLive2DBody(base, opts, entry, kit) {
     // （如闭眼写的 ParamEyeLOpen）不连坐。此前按参数 id 裸删，face-big 成员
     // （speechless 等 12 个）的 def 写了眼睛参数，blush 一触发闭眼就没了。
     const me = ctx.group ?? w;
+    const batchId = activeBatchId();
+    if (emoFaceBigSet.has(me) && !ADDON_OVERLAY_WORDS.has(me) && !PROP_ONLY_WORDS.has(me)) {
+      clearPreviousEmoTextures(batchId, new Set((def.params ?? []).map((q) => q.id)));
+    }
     for (const members of Object.values(profile.exclusiveGroups ?? {})) {
       if (!members.includes(me)) continue;
       const memberSet = new Set(members);
@@ -2437,7 +2620,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
         : f0 + ((p.to ?? 0) - f0) * effScale;
       // p.in：单个参数可以自己定淡入时长（「放下手」那种要慢慢收的手势用）——
       // 统一 min(0.45, dur*0.2) 对它是瞬间清零，手就「啪」一下掉了
-      setLayer(p.id, { from: lid || smile ? 0 : f0, to: mir(p.id, to), dur: clipHandHold ? 1e9 : dur, in: p.in ?? inT, out: clipHandHold ? 0 : outT, keep: !!(def.state || def.keep), faceLinked: !!fromFace, clipHold: clipHandHold, emo, bornS: sentenceCount, bornT: clockT, src: w, group: ctx.group, skit: ctx.skit, life: life ?? undefined });
+      setLayer(p.id, { from: lid || smile ? 0 : f0, to: mir(p.id, to), dur: clipHandHold ? 1e9 : dur, in: p.in ?? inT, out: clipHandHold ? 0 : outT, keep: !!(def.state || def.keep), faceLinked: !!fromFace, clipHold: clipHandHold, emo, batchId, bornS: sentenceCount, bornT: clockT, src: w, group: ctx.group, skit: ctx.skit, life: life ?? undefined });
     }
     // 波形动作（点头、摇头、甩草…）：正弦摆动叠在常量层上。
     // 不支持这一种的话，点头永远只能走旧路，也就永远不能和别的东西叠加。
@@ -2562,8 +2745,9 @@ export async function createLive2DBody(base, opts, entry, kit) {
     const bornT = c.bornT ?? bornAt;
     const lived = sentenceCount - bornS;                     // 活了几句
     const bornAge = clockT - bornT;                          // 出生多久
-    const speakingCtx = lastSpeechEnd >= 0 && (clockT - lastSpeechEnd) < 30; // 最近说过话
-    const sinceEnd = lastSpeechEnd >= bornT ? clockT - lastSpeechEnd : 0;   // 说完多久（出生后的才算）
+    const speakingNow = inSpeech && (clockT - lastSpeechStart) < 60;
+    const speakingCtx = speakingNow || (lastSpeechEnd >= 0 && (clockT - lastSpeechEnd) < 30);
+    const sinceEnd = speakingNow ? 0 : (lastSpeechEnd >= bornT ? clockT - lastSpeechEnd : 0);
     // faceLinked 条目（face 联动的影子）：下一个词触发时让位（actWord 开头清），
     // 说完话 2 秒后自己渐退（他们文档的「说完过一会儿自己松掉」）；
     // 闲置语境（随机动作触发的影子）照旧限时 3 秒
@@ -3603,17 +3787,28 @@ export async function createLive2DBody(base, opts, entry, kit) {
     // 4) 口型（main.cpp:622-630 原样）：张嘴快（rate 30）/ 闭嘴慢（rate 16），
     //    并且写完做 max(当前值, mouth) —— 只增不减，呼吸和表情不会把嘴关上。
     const gap = face.gap?.[0] ?? 50;
+    const chew = neutralPose ? { open: 0, puff: 0 } : skitChewLevel();
     const talk = neutralPose ? 0 : clamp(Math.max(frame.talk ?? 0, skitTalk()), 0, 1);
     // kit's neutral SVG face has gap=50: it is not a request to open Live2D's mouth.
     const restGap = profile.neutralFace === 'model' && (frame.face ?? 'neutral') === 'neutral' ? 50 : 44;
     const talkOpen = clamp((gap - restGap) / 22 + talk * 0.35, 0, 1);
-    const mouthTarget = neutralPose ? 0 : clamp(Math.max(talkOpen, (engine?.mouthOpen ?? 0) * 0.85), 0, 1);
+    const mouthTarget = neutralPose ? 0 : clamp(Math.max(talkOpen, chew.open, (engine?.mouthOpen ?? 0) * 0.85), 0, 1);
     mouthS += (mouthTarget - mouthS) * (1 - Math.exp(-dt * (mouthTarget > mouthS ? 30 : 16)));
     writeRole('mouthOpen', mouthS);
+    const _mi = paramIndex.get('ParamMouthOpenY'), _ji = paramIndex.get('JawOpen');
     if (mouthS > 0.01) {
-      const _mi = paramIndex.get('ParamMouthOpenY'), _ji = paramIndex.get('JawOpen');
+      const jawGain = chew.open > 0.02 ? 0.78 : 0.6;
       if (_mi !== undefined) model._model.setParameterValueByIndex(_mi, Math.max(model._model.getParameterValueByIndex(_mi), mouthS));
-      if (_ji !== undefined) model._model.setParameterValueByIndex(_ji, Math.max(model._model.getParameterValueByIndex(_ji), mouthS * 0.6));
+      if (_ji !== undefined) model._model.setParameterValueByIndex(_ji, Math.max(model._model.getParameterValueByIndex(_ji), mouthS * jawGain));
+    } else if (_ji !== undefined) {
+      model._model.setParameterValueByIndex(_ji, 0);
+    }
+    if (chew.puff > 0.01) {
+      skitChewActive = true;
+      overlaySet('skit-chew', 'CheeckPuff', { to: chew.puff, t0: clockT - 1, in: 0.01, post: false });
+    } else if (skitChewActive) {
+      overlayClear('skit-chew');
+      skitChewActive = false;
     }
 
     // 5) 视线 + 头身跟随（表演层的待机动作叠在宿主跟随之上）
@@ -4343,9 +4538,9 @@ export async function createLive2DBody(base, opts, entry, kit) {
     },
     // 彩蛋台词：交给页面临时显示一句话（页面侧不排队、不发给 World）。
     // 她正在说话/有问答挂着时页面自己忽略，所以不会和对话抢气泡。
-    emitBubble(text, seconds) {
+    emitBubble(text, seconds, extra) {
       audit('skit-say 「' + text + '」 桥=' + typeof figure.emitEvent);
-      try { figure.emitEvent?.('bubble', { text, seconds }); } catch { /* 页面没这桥就静默 */ }
+      try { figure.emitEvent?.('bubble', { text, seconds, ...(extra || {}) }); } catch { /* 页面没这桥就静默 */ }
     },
     get extent() { return currentExtent(); },
     get hits() { return currentHits(); },
@@ -4495,6 +4690,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
     // opts.figure 上的），所以 sentenceCount / lastSpeechEnd / onBeat 在真机上从没被调用过——
     // 「跟 2 句 / 说完 2 秒退场」实际上一直退化成「出生 3 秒退」。补上导出才真的活了。
     onSpeechStart: () => onSpeechStart(), onSpeechEnd: () => onSpeechEnd(), onBeat: (b) => onBeat(b),
+    onSkitTalkHost: (on) => { skitTalkHost = !!on; },
     // 3.9 统一闲时池：kit decide() 的 idle-word 选项从这里拿词表（{word,kind,w,life}），
     // 抽中后走 doWord(word, {idle, life}) 回到 actWord——音效/爱心/挤压在 kit 那头照发。
     idlePool() { return profile.idleRepertoire ?? []; },
@@ -4802,7 +4998,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
           }
           if (blushK > 0.003) {
             const _k7 = paramIndex.get('key7');
-            if (_k7 !== undefined) model._model.setParameterValueByIndex(_k7, blushK);
+            if (_k7 !== undefined) model._model.setParameterValueByIndex(_k7, Math.max(model._model.getParameterValueByIndex(_k7), blushK));
           }
         }
         globalThis.__lidMul = [+lidMul.L.toFixed(3), +lidMul.R.toFixed(3)];
@@ -5076,8 +5272,8 @@ export async function createLive2DBody(base, opts, entry, kit) {
   globalThis.__l2dCover = figure.__cover;
   globalThis.__l2dExpr = figure.__expr;
 
-  const onSpeechStart = () => { endWordCombination(); sentenceCount++; stopSkit('speech'); auditFlush(); };   // 新句冲审计缓冲
-  const onSpeechEnd = () => { lastSpeechEnd = clockT; };
+  const onSpeechStart = () => { inSpeech = true; lastSpeechStart = clockT; endWordCombination(); sentenceCount++; stopSkit('speech'); auditFlush(); };
+  const onSpeechEnd = () => { inSpeech = false; lastSpeechEnd = clockT; };
   // onBeat（气泡边界）：「每个【】表情是这句话的脸」——情绪脸（face-big 成员）在
   // 新气泡边界让位（原机制保留，用途正当：黑脸→害羞这类跨句换脸）。
   // 2026-11-20 修复：原来把【全部】state 词都清了——细节/姿态词（闭眼/半睁/歪头/

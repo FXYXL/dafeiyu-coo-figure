@@ -241,7 +241,7 @@ export function prepare({dir,pack=defaultPack(),out,liveProbe=true,logs}) {
       'tools/test-music-bridge.mjs','tools/test-interaction-kit.mjs','tools/test-music-probe-live.mjs'])copy(safePath(path.resolve(pack),relative),safePath(capsule,relative));
     if(ownedRuntime(pack)){
       copy(safePath(path.resolve(pack),'tools/test-rua-touch.mjs'),safePath(capsule,'tools/test-rua-touch.mjs'));
-      for(const relative of ['tools/test-word-combinations.mjs','backends/live2d.js'])copy(safePath(path.resolve(pack),relative),safePath(capsule,relative));
+      for(const relative of ['tools/test-word-combinations.mjs','tools/test-lifecycle-skit.mjs','backends/live2d.js','models/deepseek/profile.js'])copy(safePath(path.resolve(pack),relative),safePath(capsule,relative));
       if(manifest.parts?.length)copy(safePath(path.resolve(pack),'tools/test-touch-parts.mjs'),safePath(capsule,'tools/test-touch-parts.mjs'));
       for(const relative of ['runtime/origin.json','runtime/kit/body.js','runtime/kit/rig.js','runtime/upstream/body.js','runtime/upstream/identity.json'])copy(safePath(path.resolve(pack),relative),safePath(capsule,relative));
       migrateHostKit(capsule,before,stage);
@@ -280,6 +280,7 @@ export function prepare({dir,pack=defaultPack(),out,liveProbe=true,logs}) {
     if(report.runtimeProfile==='pack-owned-kit'&&manifest.parts?.length)check('official-touch-parts',()=>run(path.join(capsule,'tools/test-touch-parts.mjs'),[stage],path.join(reportDir,'touch-parts.log')));
     if(report.runtimeProfile==='pack-owned-kit')check('rua-touch-metadata',()=>run(path.join(capsule,'tools/test-rua-touch.mjs'),[stage],path.join(reportDir,'rua-touch.log')));
     if(report.runtimeProfile==='pack-owned-kit')check('word-combinations',()=>run(path.join(capsule,'tools/test-word-combinations.mjs'),[],path.join(reportDir,'word-combinations.log')));
+    if(report.runtimeProfile==='pack-owned-kit')check('lifecycle-and-skit',()=>run(path.join(capsule,'tools/test-lifecycle-skit.mjs'),[stage],path.join(reportDir,'lifecycle-skit.log')));
     if(liveProbe)check('powershell-wasapi',()=>run(path.join(capsule,'tools/test-music-probe-live.mjs'),[path.join(stage,'web/music/probe.ps1')],path.join(reportDir,'wasapi.log')));
     else report.checks.push({name:'powershell-wasapi',ok:false,skipped:true});
     const afterSource=inspect({dir,pack});
