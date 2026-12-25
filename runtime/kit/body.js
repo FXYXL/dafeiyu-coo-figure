@@ -1289,6 +1289,7 @@ export function createBody(host, opts) {
       if (s.speechDone) opts.figure?.onSpeechEnd?.();
       if (s.tone !== undefined) opts.figure?.onTone?.(s.tone);   // 2.3 tone：当前 beat 的语气传给 actWord
       if (s.beat !== undefined) opts.figure?.onBeat?.(s.beat);
+      if (s.skitTalkHost !== undefined) opts.figure?.onSkitTalkHost?.(!!s.skitTalkHost);
       if (typeof s.dialogOpen === 'boolean') dialogOpen = s.dialogOpen;
       if (typeof s.still === 'boolean') still = s.still;
       if (typeof s.listening === 'boolean') ctl.setListening(s.listening);

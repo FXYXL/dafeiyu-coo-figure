@@ -377,7 +377,7 @@ export default {
     ] },
     { id: 'snack', title: '偷吃零食', dur: 9.3, life: 13, steps: [
         { at: 0, w: ['snicker', 'look-left', 'lean-forward'], say: '趁没人，偷偷吃一口token……', sec: 3 },
-        { at: 3, w: ['eye-squeeze', { w: 'nod', repeat: 3 }, 'blush'], say: '（嚼嚼嚼）', sec: 2.5 },
+        { at: 3, w: ['eye-squeeze', { w: 'nod', repeat: 3 }, 'blush'], say: '（嚼嚼嚼）', sec: 2.5, mouth: 'chew' },
         { at: 5.5, w: ['restore', 'finger-point', 'wink-keep'], say: '嘘，你什么都没看见', sec: 3, clip: 'blush' },
     ] },
     { id: 'entrance', title: '突然入戏', dur: 12.8, life: 17, steps: [
@@ -420,7 +420,7 @@ export default {
     ] },
     { id: 'diet', title: '减肥计划', dur: 10.8, life: 15, steps: [
         { at: 0, w: ['stand-straight', 'press-lips', 'face-front'], say: '明天开始，我要减肥', sec: 3 },
-        { at: 3, w: ['finger-point', 'glance', 'snicker'], say: '每天只吃......十碗白饭', sec: 3.5 },
+        { at: 3, w: ['finger-point', 'glance', 'snicker'], say: '每天只吃……十碗白饭', sec: 3.5 },
         { at: 6.5, w: ['restore', 'puff-cheek', 'squint'], say: '怎么了？这算是吃的少的啦！', sec: 3.5, clip: 'aggrieved' },
     ] },
     { id: 'treasure', title: '寻宝', dur: 15.8, life: 20, props: ['monocle-face'], steps: [
@@ -438,14 +438,14 @@ export default {
         { at: 5.5, w: ['restore', 'dumbstruck', 'sweat'], say: '……原来是我的影子', sec: 3, clip: 'blush' },
         { at: 8.5, w: ['put-hand-down', { w: 'glance', side: -1 }, 'press-lips', 'blush'], say: '咳咳，刚才的事，不要告诉别人', sec: 3.5 },
     ] },
-    { id: 'dancefloor', title: '跳舞', dur: 27.81, life: 32, steps: [
+    { id: 'dancefloor', title: '跳舞', dur: 29.8, life: 34, steps: [
         { at: 0, w: ['theater-sway-1', 'mouth-smile', 'eye-smile'], say: '♪～～♪', sec: 5.51, clip: 'hum' },
         { at: 5.51, w: ['mouth-smile', 'eye-smile'], say: '♪～～♪', sec: 5.51 },
         { at: 11.02, w: ['restore', 'theater-sway-2', 'eye-squeeze', 'laugh'], say: '♬～♪～～', sec: 6.53 },
         { at: 17.55, w: ['restore', 'slow-sway', 'blush', 'mouth-smile'], say: '♪～……♪～……', sec: 3.86 },
         { at: 21.41, w: ['look-around', 'blush', 'press-lips'], sec: 1.9 },
         { at: 23.31, w: ['head-down', { w: 'blink', pace: 0.65, repeat: 2 }, 'blush'], sec: 1.1 },
-        { at: 24.41, w: ['restore', 'blush', 'glance', 'press-lips', 'brow-frown'], say: '那个……你都看到了？不要这样盯着我……可以当做没看见吗？', sec: 2.6, clip: 'blush' },
+        { at: 24.41, w: ['restore', 'blush', 'glance', 'press-lips', 'brow-frown'], say: '那个……你都看到了？不要这样盯着我……可以当做没看见吗？', sec: 4.8, clip: 'blush' },
     ] },
     { id: 'newyear', title: '跨年倒数', dur: 8.8, life: 13, when: {hours: [0,1,2,3,19,20,21,22,23],date: [[12,31],[1,1]]}, steps: [
         { at: 0, w: ['look-up', 'eye-wide'], say: '十、九、八……', sec: 2.5 },

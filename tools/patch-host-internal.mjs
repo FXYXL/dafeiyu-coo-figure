@@ -205,17 +205,124 @@ const PATCHES = [
   },
   {
     file: 'petapp', id: 'skitNote',
-    desc: '彩蛋台词气泡：figure 发 bubble 事件 → 头顶临时气泡，逐字打出 + 每字一声 babble + 宽度随字数增长（不进 queue/上下文）',
-    detect: (s) => /function showSkitNote/.test(s),
+    desc: '彩蛋台词气泡：累加器逐字打字 + 连续省略号合并停顿 + 括号旁白静默 + 逐字驱动 body.talk()（支持从原版或旧版 skitNote 升级）',
+    detect: (s) => s.includes('// skit-typing-v2') && s.includes('showSkitNote(d?.text, d?.seconds, d);'),
     apply: (s) => {
-      let out = s.replace('/* ---------- body events → World ---------- */', "/* ---------- 彩蛋气泡：figure 自己的台词，不排队、不发给 World ---------- */\nconst skitNote = document.createElement('div');\nskitNote.className = 'bubble say skit-note';\nskitNote.hidden = true;\nskitNote.style.pointerEvents = 'none';\nstage.append(skitNote);\nlet skitNoteAt = -Infinity, skitNoteText = '', skitNoteShown = 0, skitNotePause = 0;\n/* 打字速度 13 字/秒，句读停一下（和她说真话时的节奏接近） */\nconst SKIT_RATE = 13, SKIT_PAUSE = 0.16, SKIT_PUNCT = /[,.!?;:…，。！？；：、]/;\nconst SKIT_SILENT = /[\\s,.!?;:…，。！？；：、「」『』()（）]/;\n/* 相对身体中线左移（px）：模型边界框被右侧尾巴撑宽，锚点中心偏右约 24px。\n   只修彩蛋气泡，不动她的对话气泡（那个是 Coo 的原定位）。 */\nconst SKIT_DX = -24;\n/** 正对头顶居中；宽度随字数增长（打字时气泡会一格格变大）。 */\nfunction placeSkitNote(a) {\n  const bw = skitNote.offsetWidth, bh = skitNote.offsetHeight;\n  const cx = a.x + SKIT_DX;\n  const left = clamp(cx - bw / 2, 8, Math.max(8, innerWidth - bw - 8));\n  const top = Math.max(6, a.y - bh - 10 * prefs.bubbleSize);\n  skitNote.style.left = f(left) + 'px';\n  skitNote.style.top = f(top) + 'px';\n  skitNote.style.setProperty('--tail', f(clamp(cx - left, 16, Math.max(16, bw - 16))) + 'px');\n}\n/** 她说的小声一句：只在气泡空着时出现，逐字打出来（每个字一声），到点自己消失，跟着身体走。 */\nfunction showSkitNote(text, seconds) {\n  const a = at()?.bubble;\n  if (!text || !a || item || !bubble.hidden) return;   // 正在对话/有问答挂着：不插嘴\n  skitNoteText = text;\n  skitNoteShown = 0;\n  skitNotePause = 0;\n  skitNote.textContent = '';\n  skitNote.hidden = false;\n  skitNote.classList.remove('pop');\n  void skitNote.offsetWidth;\n  skitNote.classList.add('pop');\n  sfx.pop();                            // 和对话气泡一样的弹出音\n  placeSkitNote(a);\n  skitNoteAt = T + clamp(Number(seconds) || 3.4, 1.5, 6);\n}\nfunction stepSkitNote(dt) {\n  if (skitNote.hidden) return;\n  const a = at()?.bubble;\n  if (T >= skitNoteAt || !a || item || !bubble.hidden) { skitNote.hidden = true; return; }\n  if (skitNoteShown < skitNoteText.length) {\n    if (skitNotePause > 0) skitNotePause -= dt;\n    else {\n      const was = skitNote.textContent.length;\n      skitNoteShown = Math.min(skitNoteText.length, skitNoteShown + SKIT_RATE * dt);\n      const n = Math.floor(skitNoteShown);\n      // 每个新字一声（和她说真话时同一个 babble：有配音就用配音，没有就合成）\n      for (let i = was; i < n; i++) { const ch = skitNoteText[i]; if (!SKIT_SILENT.test(ch)) sfx.babble(ch); }\n      const head = skitNoteText.slice(0, n);\n      skitNote.textContent = head;\n      if (head && SKIT_PUNCT.test(head[head.length - 1])) skitNotePause = SKIT_PAUSE;   // 省略号逐点、句号停一下\n    }\n  }\n  placeSkitNote(a);\n}\n" + '\n/* ---------- body events → World ---------- */');
-      if (!out.includes('function showSkitNote')) throw new Error('skitNote：插入锚点未命中');
-      out = out.replace(
-        "  } else if (kind === 'mode') {\n    reportPosition();",
-        "  } else if (kind === 'bubble') {\n    showSkitNote(d?.text, d?.seconds);\n  } else if (kind === 'mode') {\n    reportPosition();",
-      );
-      if (!out.includes("kind === 'bubble'")) throw new Error('skitNote：onBody 分支未命中');
-      out = out.replace('      stepStatus();\n', '      stepStatus();\n      stepSkitNote(dt);\n');
+      const block = `/* ---------- 彩蛋气泡：figure 自己的台词，不排队、不发给 World ---------- */
+// skit-typing-v2
+const skitNote = document.createElement('div');
+skitNote.className = 'bubble say skit-note';
+skitNote.hidden = true;
+skitNote.style.pointerEvents = 'none';
+stage.append(skitNote);
+let skitNoteAt = -Infinity, skitNoteText = '', skitNoteShown = 0, skitNoteAcc = 0, skitNotePause = 0, skitNoteInParen = false, skitNoteChew = false;
+/* 累加器逐字打字（13 字/秒），连续省略号与标点合并只停一次，避免高刷屏重复罚停 */
+const SKIT_RATE = 13, SKIT_PUNCT_PAUSE = 0.16, SKIT_ELLIPSIS_PAUSE = 0.26;
+const SKIT_ELLIPSIS = /[….]/, SKIT_DASH = /[—─]/, SKIT_PUNCT = /[,.!?;:…，。！？；：、—─]/;
+const SKIT_SILENT = /[\\s,.!?;:…，。！？；：、—─~～「」『』()（）【】<>♪♬]/;
+const SKIT_DX = -24;
+function skitPauseAt(text, idx) {
+  const ch = text[idx];
+  if (!ch || !SKIT_PUNCT.test(ch)) return 0;
+  const next = text[idx + 1] ?? '';
+  if (SKIT_ELLIPSIS.test(ch)) {
+    if (SKIT_ELLIPSIS.test(next)) return 0;
+    const prev = text[idx - 1] ?? '';
+    return (ch === '…' || prev === '.') ? SKIT_ELLIPSIS_PAUSE : SKIT_PUNCT_PAUSE;
+  }
+  if (SKIT_DASH.test(ch)) return SKIT_DASH.test(next) ? 0 : SKIT_PUNCT_PAUSE;
+  if (SKIT_PUNCT.test(next)) return 0;
+  return SKIT_PUNCT_PAUSE;
+}
+function estimateSkitTypingSec(text) {
+  const str = String(text ?? '');
+  if (!str.length) return 0;
+  let total = str.length / SKIT_RATE;
+  for (let i = 0; i < str.length - 1; i++) total += skitPauseAt(str, i);
+  return total;
+}
+function placeSkitNote(a) {
+  const bw = skitNote.offsetWidth, bh = skitNote.offsetHeight;
+  const cx = a.x + SKIT_DX;
+  const left = clamp(cx - bw / 2, 8, Math.max(8, innerWidth - bw - 8));
+  const top = Math.max(6, a.y - bh - 10 * prefs.bubbleSize);
+  skitNote.style.left = f(left) + 'px';
+  skitNote.style.top = f(top) + 'px';
+  skitNote.style.setProperty('--tail', f(clamp(cx - left, 16, Math.max(16, bw - 16))) + 'px');
+}
+function showSkitNote(text, seconds, extra) {
+  if (extra?.clear || !text) { skitNote.hidden = true; skitNoteText = ''; return; }
+  const a = at()?.bubble;
+  if (!a || item || !bubble.hidden) return;
+  body?.set?.({ skitTalkHost: true });
+  skitNoteText = String(text);
+  skitNoteShown = 0;
+  skitNoteAcc = 0;
+  skitNotePause = 0;
+  skitNoteInParen = false;
+  skitNoteChew = !!extra?.chew;
+  skitNote.textContent = '';
+  skitNote.hidden = false;
+  skitNote.classList.remove('pop');
+  void skitNote.offsetWidth;
+  skitNote.classList.add('pop');
+  sfx.pop();
+  placeSkitNote(a);
+  const est = estimateSkitTypingSec(skitNoteText);
+  skitNoteAt = T + clamp(Math.max(est + 1.4, Number(seconds) || 3.4), 1.5, 7);
+}
+function stepSkitNote(dt) {
+  if (skitNote.hidden) return;
+  const a = at()?.bubble;
+  if (T >= skitNoteAt || !a || item || !bubble.hidden) { skitNote.hidden = true; return; }
+  if (skitNoteShown < skitNoteText.length) {
+    if (skitNotePause > 0) {
+      skitNotePause = Math.max(0, skitNotePause - dt);
+    } else {
+      skitNoteAcc += dt * SKIT_RATE;
+      while (skitNoteAcc >= 1 && skitNoteShown < skitNoteText.length) {
+        const idx = skitNoteShown;
+        const ch = skitNoteText[idx];
+        skitNoteShown += 1;
+        skitNoteAcc -= 1;
+        if (ch === '（' || ch === '(') skitNoteInParen = true;
+        else if (ch === '）' || ch === ')') skitNoteInParen = false;
+        else if (!skitNoteInParen && !skitNoteChew && !SKIT_SILENT.test(ch)) { sfx.babble(ch); body?.talk?.(); }
+        const p = skitPauseAt(skitNoteText, idx);
+        if (p > 0) { skitNotePause = p; break; }
+      }
+      if (skitNoteShown >= skitNoteText.length) skitNotePause = 0;
+      skitNote.textContent = skitNoteText.slice(0, skitNoteShown);
+    }
+  }
+  placeSkitNote(a);
+}
+`;
+      let out = s;
+      const oldStart = '/* ---------- 彩蛋气泡：figure 自己的台词，不排队、不发给 World ---------- */';
+      const worldAnchor = '/* ---------- body events → World ---------- */';
+      if (out.includes(oldStart)) {
+        const i = out.indexOf(oldStart);
+        const j = out.indexOf(worldAnchor, i);
+        if (j < 0) throw new Error('skitNote：旧版升级终止锚点未命中');
+        out = out.slice(0, i) + block + '\n' + out.slice(j);
+      } else {
+        if (out.split(worldAnchor).length !== 2) throw new Error('skitNote：插入锚点未命中');
+        out = out.replace(worldAnchor, block + '\n' + worldAnchor);
+      }
+      if (!out.includes('// skit-typing-v2')) throw new Error('skitNote：新版函数未写入');
+      if (out.includes('showSkitNote(d?.text, d?.seconds);')) {
+        out = out.replace('showSkitNote(d?.text, d?.seconds);', 'showSkitNote(d?.text, d?.seconds, d);');
+      } else {
+        out = out.replace(
+          "  } else if (kind === 'mode') {\n    reportPosition();",
+          "  } else if (kind === 'bubble') {\n    showSkitNote(d?.text, d?.seconds, d);\n  } else if (kind === 'mode') {\n    reportPosition();",
+        );
+      }
+      if (!out.includes('showSkitNote(d?.text, d?.seconds, d);')) throw new Error('skitNote：onBody 分支未命中');
+      if (!out.includes('stepSkitNote(dt);')) {
+        out = out.replace('      stepStatus();\n', '      stepStatus();\n      stepSkitNote(dt);\n');
+      }
       if (!out.includes('stepSkitNote(dt);')) throw new Error('skitNote：frame 推进未命中');
       return out;
     },
